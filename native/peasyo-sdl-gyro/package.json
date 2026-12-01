@@ -1,0 +1,10 @@
+{
+  "name": "peasyo-sdl-gyro-native",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Windows SDL2 controller motion addon for PeaSyo4Desk",
+  "devDependencies": {
+    "node-addon-api": "7.1.0",
+    "node-gyp": "10.0.1"
+  }
+}

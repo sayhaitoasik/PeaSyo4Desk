@@ -1,0 +1,77 @@
+name: Build DS4 Gyro Native - Windows x64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: native/peasyo-sdl-gyro
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download SDL2 2.32.8 development package
+        run: |
+          $url = "https://www.libsdl.org/release/SDL2-devel-2.32.8-VC.zip"
+          Invoke-WebRequest -Uri $url -OutFile sdl2-devel.zip
+          Expand-Archive sdl2-devel.zip -DestinationPath sdl2-sdk
+
+          $sdk = Join-Path (Get-Location).Path "sdl2-sdk/SDL2-2.32.8"
+          $include = Join-Path $sdk "include"
+          $lib = Join-Path $sdk "lib/x64"
+
+          if (!(Test-Path (Join-Path $include "SDL.h"))) {
+            throw "SDL.h missing"
+          }
+          if (!(Test-Path (Join-Path $lib "SDL2.lib"))) {
+            throw "SDL2.lib missing"
+          }
+
+          "SDL_INC=$include" >> $env:GITHUB_ENV
+          "SDL_LIB=$lib" >> $env:GITHUB_ENV
+
+          Write-Host "SDL2 SDK ready: $sdk"
+
+      - name: Install native build dependencies
+        run: npm install --ignore-scripts
+
+      - name: Compile Windows x64 addon
+        run: |
+          npx node-gyp rebuild --arch=x64 --napi_build_version=9
+
+      - name: Prepare native addon
+        run: |
+          $dll = Join-Path $env:SDL_LIB "SDL2.dll"
+
+          if (!(Test-Path "build/Release/sdl.node")) {
+            throw "Native addon was not produced"
+          }
+          if (!(Test-Path $dll)) {
+            throw "SDL2.dll missing"
+          }
+
+          Copy-Item $dll "build/Release/SDL2.dll"
+
+      - name: Verify native gyro exports
+        run: |
+          node -e "const a = require('./build/Release/sdl.node'); const names = ['controller_hasSensor','controller_setSensorEnabled','controller_getSensorData']; for (const n of names) { if (typeof a[n] !== 'function') throw Error('Missing export: ' + n); console.log('FOUND:', n); }"
+
+      - name: Upload compiled Windows addon
+        uses: actions/upload-artifact@v4
+        with:
+          name: peasyo-ds4-gyro-native-win-x64
+          path: |
+            native/peasyo-sdl-gyro/build/Release/sdl.node
+            native/peasyo-sdl-gyro/build/Release/SDL2.dll
+          if-no-files-found: error
