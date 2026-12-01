@@ -1,6 +1,12 @@
 name: Build DS4 Gyro Native - Windows x64
 
 on:
+  push:
+    branches:
+      - ds4-gyro-support
+    paths:
+      - 'native/peasyo-sdl-gyro/**'
+      - '.github/workflows/build-ds4-gyro-native.yml'
   workflow_dispatch:
 
 jobs:
