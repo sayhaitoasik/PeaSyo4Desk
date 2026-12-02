@@ -2,6 +2,11 @@ name: Build PeaSyo4Desk DS4 Gyro Test
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - ds4-gyro-support
+    paths:
+      - .github/workflows/build-ds4-gyro-app.yml
 
 permissions:
   contents: read
