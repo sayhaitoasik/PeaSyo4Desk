@@ -6,13 +6,13 @@
   "author": "Geocld <lijiahao5372@gmail.com>",
   "main": "app/background.js",
   "scripts": {
-    "dev": "cross-env DEBUG=peasyo:* nextron",
-    "build": "nextron build",
+    "dev": "node scripts/patch-peasyo-sdl-lib.js && cross-env DEBUG=peasyo:* nextron",
+    "build": "node scripts/patch-peasyo-sdl-lib.js && nextron build",
     "lint": "eslint . --ext .ts && eslint renderer/ --ext .tsx",
     "lint:fix": "eslint . --ext .ts --fix && eslint renderer/ --ext .tsx --fix",
     "postinstall": "electron-builder install-app-deps",
     "publish": "electron-builder -p onTag",
-    "flatpak-build": "nextron build --no-pack && electron-builder --dir"
+    "flatpak-build": "node scripts/patch-peasyo-sdl-lib.js && nextron build --no-pack && electron-builder --dir"
   },
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",

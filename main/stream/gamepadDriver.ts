@@ -58,6 +58,17 @@ type ControllerStateSnapshot = {
   leftY: number;
   rightX: number;
   rightY: number;
+  // DS4_MOTION_STATE_V1
+  gyroX: number;
+  gyroY: number;
+  gyroZ: number;
+  accelX: number;
+  accelY: number;
+  accelZ: number;
+  orientX: number;
+  orientY: number;
+  orientZ: number;
+  orientW: number;
 };
 
 type NodeGamepadDriverOptions = {
@@ -98,6 +109,16 @@ const createIdleState = (): MutableControllerState => ({
   leftY: 0,
   rightX: 0,
   rightY: 0,
+  gyroX: 0,
+  gyroY: 0,
+  gyroZ: 0,
+  accelX: 0,
+  accelY: 0,
+  accelZ: 0,
+  orientX: 0,
+  orientY: 0,
+  orientZ: 0,
+  orientW: 1,
 });
 
 const cloneState = (state: MutableControllerState): ControllerStateSnapshot => ({
@@ -108,6 +129,16 @@ const cloneState = (state: MutableControllerState): ControllerStateSnapshot => (
   leftY: state.leftY,
   rightX: state.rightX,
   rightY: state.rightY,
+  gyroX: state.gyroX,
+  gyroY: state.gyroY,
+  gyroZ: state.gyroZ,
+  accelX: state.accelX,
+  accelY: state.accelY,
+  accelZ: state.accelZ,
+  orientX: state.orientX,
+  orientY: state.orientY,
+  orientZ: state.orientZ,
+  orientW: state.orientW,
 });
 
 const copyState = (target: MutableControllerState, source: MutableControllerState) => {
@@ -118,6 +149,16 @@ const copyState = (target: MutableControllerState, source: MutableControllerStat
   target.leftY = source.leftY;
   target.rightX = source.rightX;
   target.rightY = source.rightY;
+  target.gyroX = source.gyroX;
+  target.gyroY = source.gyroY;
+  target.gyroZ = source.gyroZ;
+  target.accelX = source.accelX;
+  target.accelY = source.accelY;
+  target.accelZ = source.accelZ;
+  target.orientX = source.orientX;
+  target.orientY = source.orientY;
+  target.orientZ = source.orientZ;
+  target.orientW = source.orientW;
 };
 
 const isSameState = (left: MutableControllerState, right: MutableControllerState) => {
@@ -128,7 +169,17 @@ const isSameState = (left: MutableControllerState, right: MutableControllerState
     left.leftX === right.leftX &&
     left.leftY === right.leftY &&
     left.rightX === right.rightX &&
-    left.rightY === right.rightY
+    left.rightY === right.rightY &&
+    left.gyroX === right.gyroX &&
+    left.gyroY === right.gyroY &&
+    left.gyroZ === right.gyroZ &&
+    left.accelX === right.accelX &&
+    left.accelY === right.accelY &&
+    left.accelZ === right.accelZ &&
+    left.orientX === right.orientX &&
+    left.orientY === right.orientY &&
+    left.orientZ === right.orientZ &&
+    left.orientW === right.orientW
   );
 };
 
@@ -511,6 +562,115 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
 
   let started = false;
   let sdl: any = null;
+  // DS4_CONTROLLER_MOTION_CAPTURE_V1
+  // Diagnostic only: motion is not forwarded to the PS4 yet.
+  const motionCaptureEnabled =
+    process.platform === "win32" &&
+    process.env.PEASYO_DS4_GYRO_PROBE === "1";
+
+  let motionTimer: ReturnType<typeof setInterval> | null = null;
+  let motionDeviceId: string | null = null;
+  let motionInstanceId: number | null = null;
+
+  const stopMotionCapture = () => {
+    if (motionTimer) clearInterval(motionTimer);
+    motionTimer = null;
+
+    if (sdl?.controller && motionInstanceId !== null) {
+      for (const sensor of ["gyroscope", "accelerometer"]) {
+        try {
+          sdl.controller.setMotionSensorEnabled(
+            motionInstanceId, sensor, false
+          );
+        } catch {
+          // Controller may have disconnected.
+        }
+      }
+    }
+
+    motionDeviceId = null;
+    motionInstanceId = null;
+  };
+
+  const startMotionCapture = (deviceId: string, instanceId: unknown) => {
+    if (!motionCaptureEnabled || !Number.isInteger(instanceId)) return;
+    if (motionTimer || motionInstanceId !== null) return;
+
+    try {
+      if (!sdl?.controller?.hasMotionSensor) {
+        onLog?.("node-sdl motion API unavailable");
+        return;
+      }
+
+      const id = Number(instanceId);
+      const gyro = sdl.controller.hasMotionSensor(id, "gyroscope");
+      const accel = sdl.controller.hasMotionSensor(id, "accelerometer");
+
+      onLog?.(
+        `node-sdl motion support ${deviceId}: gyro=${gyro} accel=${accel}`
+      );
+
+      if (!gyro || !accel) return;
+
+      sdl.controller.setMotionSensorEnabled(id, "gyroscope", true);
+      motionDeviceId = deviceId;
+      motionInstanceId = id;
+      sdl.controller.setMotionSensorEnabled(id, "accelerometer", true);
+
+      let lastLog = 0;
+
+      motionTimer = setInterval(() => {
+        try {
+          const g = sdl.controller.getMotionSensorData(
+            id, "gyroscope"
+          );
+          const a = sdl.controller.getMotionSensorData(
+            id, "accelerometer"
+          );
+
+          const state = deviceStates.get(deviceId);
+
+          if (state) {
+            state.gyroX = Number(g.x) || 0;
+            state.gyroY = Number(g.y) || 0;
+            state.gyroZ = Number(g.z) || 0;
+
+            state.accelX = Number(a.x) || 0;
+            state.accelY = Number(a.y) || 0;
+            state.accelZ = Number(a.z) || 0;
+
+            // Identity quaternion until orientation fusion is added.
+            state.orientX = 0;
+            state.orientY = 0;
+            state.orientZ = 0;
+            state.orientW = 1;
+
+            if (activeDeviceId === deviceId) {
+              emitState(state);
+            }
+          }
+
+          const now = Date.now();
+          if (now - lastLog >= 1000) {
+            lastLog = now;
+            onLog?.(
+              `node-sdl motion ${deviceId}: ` +
+              JSON.stringify({ gyro: g, accel: a })
+            );
+          }
+        } catch (error) {
+          onLog?.(`node-sdl motion error: ${String(error)}`);
+          stopMotionCapture();
+        }
+      }, 33);
+
+      onLog?.(`node-sdl motion capture started: ${deviceId}`);
+    } catch (error) {
+      onLog?.(`node-sdl motion setup failed: ${String(error)}`);
+      stopMotionCapture();
+    }
+  };
+
   const controllerInstances = new Map<string, any>();
   const joystickInstances = new Map<string, any>();
   const deviceStates = new Map<string, MutableControllerState>();
@@ -709,7 +869,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     applyUserButtonMapping(state, nativeButtonSources);
   };
 
+  // DS4_MOTION_LIFECYCLE_V1
   const closeController = (deviceId: string) => {
+    if (motionDeviceId === deviceId) stopMotionCapture();
     const controller = controllerInstances.get(deviceId);
     const joystick = joystickInstances.get(deviceId);
     onLog?.(`node-sdl controller disconnected: ${deviceId}`);
@@ -748,6 +910,146 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     startupRescanTimer = null;
   };
 
+  const logSensorDevices = (reason: string) => {
+    try {
+      const devices = sdl?.sensor?.devices;
+      if (!Array.isArray(devices)) {
+        onLog?.(`node-sdl sensors (${reason}): sensor API unavailable`);
+        return;
+      }
+
+      const summary = devices.map((sensorDevice: any) => ({
+        id: sensorDevice?.id,
+        _index: sensorDevice?._index,
+        name: sensorDevice?.name,
+        type: sensorDevice?.type,
+        side: sensorDevice?.side,
+      }));
+
+      onLog?.(`node-sdl sensors (${reason}): ${JSON.stringify(summary)}`);
+    } catch (error: any) {
+      onLog?.(
+        `node-sdl sensor enumeration failed (${reason}): ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
+  };
+
+
+  // Temporary DS4 motion diagnostic. Does not forward controller motion.
+  const startSensorProbe = () => {
+    const opened: any[] = [];
+    const counts = new Map<string, number>();
+    const lastSampleAt = new Map<string, number>();
+    let finished = false;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+
+      for (const sensor of opened) {
+        try {
+          if (!sensor.closed) sensor.close();
+        } catch (error: any) {
+          onLog?.(`node-sdl sensor probe close error: ${String(error)}`);
+        }
+      }
+
+      onLog?.(
+        `node-sdl sensor probe finished: ${JSON.stringify(
+          Object.fromEntries(counts)
+        )}`
+      );
+    };
+
+    try {
+      const devices = sdl?.sensor?.devices;
+      if (!Array.isArray(devices)) {
+        onLog?.("node-sdl sensor probe: API unavailable");
+        return;
+      }
+
+      for (const device of devices) {
+        if (device.type !== "gyroscope" && device.type !== "accelerometer") {
+          continue;
+        }
+
+        const key = `${device.type}:${device.id}`;
+
+        try {
+          const sensor = sdl.sensor.openDevice(device);
+          opened.push(sensor);
+          counts.set(key, 0);
+
+          onLog?.(`node-sdl sensor probe opened: ${key}`);
+
+          sensor.on("update", () => {
+            if (finished) return;
+
+            counts.set(key, (counts.get(key) || 0) + 1);
+
+            const now = Date.now();
+            if (now - (lastSampleAt.get(key) || 0) < 1000) {
+              return;
+            }
+
+            lastSampleAt.set(key, now);
+
+            try {
+              const data = sensor.data;
+              onLog?.(
+                `node-sdl sensor sample ${key}: ${JSON.stringify(data)}`
+              );
+            } catch (error: any) {
+              onLog?.(
+                `node-sdl sensor sample error ${key}: ${String(error)}`
+              );
+            }
+          });
+        } catch (error: any) {
+          onLog?.(
+            `node-sdl sensor probe open failed ${key}: ${String(error)}`
+          );
+        }
+      }
+
+      if (opened.length === 0) {
+        finish();
+        return;
+      }
+
+      // Read sensors directly, independently of SDL update events.
+      for (const delay of [1500, 5000, 9000]) {
+        setTimeout(() => {
+          if (finished) return;
+
+          for (const sensor of opened) {
+            const device = sensor.device;
+            const key = `${device.type}:${device.id}`;
+
+            try {
+              const data = sensor.data;
+              onLog?.(
+                `node-sdl sensor direct-read ${key}: ${JSON.stringify(data)}`
+              );
+            } catch (error: any) {
+              onLog?.(
+                `node-sdl sensor direct-read failed ${key}: ${String(error)}`
+              );
+            }
+          }
+        }, delay);
+      }
+
+      // Stop automatically after 12 seconds.
+      setTimeout(finish, 12000);
+    } catch (error: any) {
+      onLog?.(`node-sdl sensor probe error: ${String(error)}`);
+      finish();
+    }
+  };
+
   const openController = (device: any) => {
     const deviceId = resolveDeviceId(device);
     if (!deviceId || controllerInstances.has(deviceId) || !sdl?.controller?.openDevice) {
@@ -755,9 +1057,21 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     }
 
     try {
+      onLog?.(
+        `node-sdl controller descriptor: ${JSON.stringify({
+          id: device?.id,
+          _index: device?._index,
+          name: device?.name,
+          type: device?.type,
+          guid: device?.guid,
+          path: device?.path,
+        })}`
+      );
+      logSensorDevices(`controller-open:${deviceId}`);
       const controller = sdl.controller.openDevice(device);
       onLog?.(`node-sdl controller connected: ${deviceId} (${String(device?.name || "unknown")})`);
       controllerInstances.set(deviceId, controller);
+      startMotionCapture(deviceId, device?.id);
       const joystick = openJoystick(deviceId);
       if (joystick) {
         joystickInstances.set(deviceId, joystick);
@@ -1154,6 +1468,8 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     sdl.controller.on("deviceRemove", handleDeviceRemove);
 
     started = true;
+    logSensorDevices("startup");
+    startSensorProbe();
 
     const devices = getDiscoveredDevices();
     onLog?.(`node-sdl detected controller devices: ${devices.length}`);
@@ -1181,6 +1497,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     sdl?.controller?.removeListener?.("deviceRemove", handleDeviceRemove);
     clearStartupRescanTimer();
     clearStateReconcileTimer();
+    stopMotionCapture();
 
     for (const deviceId of Array.from(controllerInstances.keys())) {
       closeController(deviceId);

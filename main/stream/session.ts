@@ -331,6 +331,16 @@ const controllerState: ControllerStateSnapshot = {
   leftY: 0,
   rightX: 0,
   rightY: 0,
+  gyroX: 0,
+  gyroY: 0,
+  gyroZ: 0,
+  accelX: 0,
+  accelY: 0,
+  accelZ: 0,
+  orientX: 0,
+  orientY: 0,
+  orientZ: 0,
+  orientW: 1,
   touchIdNext: 0,
   touches: [
     { id: -1, x: 0, y: 0 },
@@ -345,6 +355,16 @@ const frontendControllerState: ControllerStateSnapshot = {
   leftY: 0,
   rightX: 0,
   rightY: 0,
+  gyroX: 0,
+  gyroY: 0,
+  gyroZ: 0,
+  accelX: 0,
+  accelY: 0,
+  accelZ: 0,
+  orientX: 0,
+  orientY: 0,
+  orientZ: 0,
+  orientW: 1,
   touchIdNext: 0,
   touches: [
     { id: -1, x: 0, y: 0 },
@@ -359,6 +379,16 @@ const nodeControllerState: NodeControllerStateSnapshot = {
   leftY: 0,
   rightX: 0,
   rightY: 0,
+  gyroX: 0,
+  gyroY: 0,
+  gyroZ: 0,
+  accelX: 0,
+  accelY: 0,
+  accelZ: 0,
+  orientX: 0,
+  orientY: 0,
+  orientZ: 0,
+  orientW: 1,
 };
 const lastSubmittedControllerState: ControllerStateSnapshot = {
   buttons: 0,
@@ -368,6 +398,16 @@ const lastSubmittedControllerState: ControllerStateSnapshot = {
   leftY: 0,
   rightX: 0,
   rightY: 0,
+  gyroX: 0,
+  gyroY: 0,
+  gyroZ: 0,
+  accelX: 0,
+  accelY: 0,
+  accelZ: 0,
+  orientX: 0,
+  orientY: 0,
+  orientZ: 0,
+  orientW: 1,
   touchIdNext: 0,
   touches: [
     { id: -1, x: 0, y: 0 },
@@ -1434,6 +1474,16 @@ const resetNodeControllerState = (state: NodeControllerStateSnapshot) => {
   state.leftY = 0;
   state.rightX = 0;
   state.rightY = 0;
+  state.gyroX = 0;
+  state.gyroY = 0;
+  state.gyroZ = 0;
+  state.accelX = 0;
+  state.accelY = 0;
+  state.accelZ = 0;
+  state.orientX = 0;
+  state.orientY = 0;
+  state.orientZ = 0;
+  state.orientW = 1;
 };
 
 const resetControllerState = (state: ControllerStateSnapshot) => {
@@ -1458,6 +1508,16 @@ const copyNodeControllerState = (
   target.leftY = source.leftY;
   target.rightX = source.rightX;
   target.rightY = source.rightY;
+  target.gyroX = source.gyroX;
+  target.gyroY = source.gyroY;
+  target.gyroZ = source.gyroZ;
+  target.accelX = source.accelX;
+  target.accelY = source.accelY;
+  target.accelZ = source.accelZ;
+  target.orientX = source.orientX;
+  target.orientY = source.orientY;
+  target.orientZ = source.orientZ;
+  target.orientW = source.orientW;
 };
 
 const copyControllerState = (target: ControllerStateSnapshot, source: ControllerStateSnapshot) => {
@@ -1478,7 +1538,17 @@ const isSameNodeControllerState = (
     left.leftX === right.leftX &&
     left.leftY === right.leftY &&
     left.rightX === right.rightX &&
-    left.rightY === right.rightY
+    left.rightY === right.rightY &&
+    left.gyroX === right.gyroX &&
+    left.gyroY === right.gyroY &&
+    left.gyroZ === right.gyroZ &&
+    left.accelX === right.accelX &&
+    left.accelY === right.accelY &&
+    left.accelZ === right.accelZ &&
+    left.orientX === right.orientX &&
+    left.orientY === right.orientY &&
+    left.orientZ === right.orientZ &&
+    left.orientW === right.orientW
   );
 };
 
@@ -1564,6 +1634,27 @@ const setNormalizedNodeControllerState = (
   target.leftY = clampInt((state as any).leftY, -32768, 32767);
   target.rightX = clampInt((state as any).rightX, -32768, 32767);
   target.rightY = clampInt((state as any).rightY, -32768, 32767);
+  // DS4_STREAM_MOTION_STATE_V1
+  target.gyroX = Number.isFinite(Number((state as any).gyroX))
+    ? Number((state as any).gyroX) : 0;
+  target.gyroY = Number.isFinite(Number((state as any).gyroY))
+    ? Number((state as any).gyroY) : 0;
+  target.gyroZ = Number.isFinite(Number((state as any).gyroZ))
+    ? Number((state as any).gyroZ) : 0;
+  target.accelX = Number.isFinite(Number((state as any).accelX))
+    ? Number((state as any).accelX) : 0;
+  target.accelY = Number.isFinite(Number((state as any).accelY))
+    ? Number((state as any).accelY) : 0;
+  target.accelZ = Number.isFinite(Number((state as any).accelZ))
+    ? Number((state as any).accelZ) : 0;
+  target.orientX = Number.isFinite(Number((state as any).orientX))
+    ? Number((state as any).orientX) : 0;
+  target.orientY = Number.isFinite(Number((state as any).orientY))
+    ? Number((state as any).orientY) : 0;
+  target.orientZ = Number.isFinite(Number((state as any).orientZ))
+    ? Number((state as any).orientZ) : 0;
+  target.orientW = Number.isFinite(Number((state as any).orientW))
+    ? Number((state as any).orientW) : 1;
 };
 
 const setNormalizedTouchState = (
@@ -1609,6 +1700,16 @@ const buildEffectiveControllerState = (): ControllerStateSnapshot => {
     leftY: mergeAxisInput(frontendControllerState.leftY, nodeControllerState.leftY),
     rightX: mergeAxisInput(frontendControllerState.rightX, nodeControllerState.rightX),
     rightY: mergeAxisInput(frontendControllerState.rightY, nodeControllerState.rightY),
+    gyroX: nodeControllerState.gyroX,
+    gyroY: nodeControllerState.gyroY,
+    gyroZ: nodeControllerState.gyroZ,
+    accelX: nodeControllerState.accelX,
+    accelY: nodeControllerState.accelY,
+    accelZ: nodeControllerState.accelZ,
+    orientX: nodeControllerState.orientX,
+    orientY: nodeControllerState.orientY,
+    orientZ: nodeControllerState.orientZ,
+    orientW: nodeControllerState.orientW,
     touchIdNext: frontendControllerState.touchIdNext,
     touches: [
       { ...frontendControllerState.touches[0] },
@@ -1668,10 +1769,13 @@ const applyEffectiveControllerState = (reason: string) => {
     return;
   }
 
+  // DS4_NEUTRAL_TRANSITION_FIX_V1
+  const wasNeutral = isNeutralControllerState(controllerState);
   copyControllerState(controllerState, nextState);
   pushControllerState(reason);
 
   if (isNeutralControllerState(controllerState)) {
+    if (!wasNeutral) {
     clearDelayedControllerResetRetry();
     delayedControllerResetRetryTimer = setTimeout(() => {
       delayedControllerResetRetryTimer = null;
@@ -1688,6 +1792,7 @@ const applyEffectiveControllerState = (reason: string) => {
       // when a release packet gets dropped in transport/session handling.
       pushControllerState("neutral-reset-retry", { force: true });
     }, CONTROLLER_RESET_RETRY_DELAY_MS);
+    }
   } else {
     clearDelayedControllerResetRetry();
   }
