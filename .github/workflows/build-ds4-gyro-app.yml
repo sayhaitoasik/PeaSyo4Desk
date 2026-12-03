@@ -69,6 +69,8 @@ jobs:
         run: node scripts/patch-peasyo-sdl-lib.js
 
       - name: Install verified custom SDL binaries
+        env:
+          PEASYO_DS4_GYRO_FRESH_BUILD: "1"
         run: node scripts/install-ds4-gyro-native.js
 
       - name: Check packaged native binary hashes

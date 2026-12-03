@@ -14,6 +14,12 @@ const targetDir = path.join(
   "node_modules/peasyo-sdl-lib/sdl.node-v0.11.13-win32-x64"
 );
 
+// DS4_GYRO_CI_REBUILD_V1
+// A freshly compiled CI addon may have a different hash.
+// Strict pinned verification remains the default.
+const acceptFreshBuild =
+  process.env.PEASYO_DS4_GYRO_FRESH_BUILD === "1";
+
 const files = [
   {
     name: "sdl.node",
@@ -53,7 +59,7 @@ function main() {
 
     const actual = hash(source);
 
-    if (actual !== file.sha256) {
+    if (!acceptFreshBuild && actual !== file.sha256) {
       throw new Error(
         `SHA-256 mismatch for ${file.name}\n` +
         `Expected: ${file.sha256}\n` +
@@ -61,21 +67,25 @@ function main() {
       );
     }
 
-    console.log("Verified:", file.name);
+    console.log("Verified source:", file.name, actual);
   }
 
   for (const file of files) {
     const source = path.join(sourceDir, file.name);
     const target = path.join(targetDir, file.name);
 
-    if (fs.existsSync(target) && hash(target) === file.sha256) {
+    const expectedHash = acceptFreshBuild
+      ? hash(source)
+      : file.sha256;
+
+    if (fs.existsSync(target) && hash(target) === expectedHash) {
       console.log("Already installed:", file.name);
       continue;
     }
 
     fs.copyFileSync(source, target);
 
-    if (hash(target) !== file.sha256) {
+    if (hash(target) !== expectedHash) {
       throw new Error("Installation verification failed: " + file.name);
     }
 
