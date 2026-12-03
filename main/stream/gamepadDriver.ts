@@ -566,7 +566,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   // Diagnostic only: motion is not forwarded to the PS4 yet.
   const motionCaptureEnabled =
     process.platform === "win32" &&
-    process.env.PEASYO_DS4_GYRO_PROBE === "1";
+    process.env.PEASYO_DS4_GYRO_PROBE !== "0";
 
   let motionTimer: ReturnType<typeof setInterval> | null = null;
   let motionDeviceId: string | null = null;

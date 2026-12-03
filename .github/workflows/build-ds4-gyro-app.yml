@@ -7,6 +7,11 @@ on:
       - ds4-gyro-support
     paths:
       - .github/workflows/build-ds4-gyro-app.yml
+      - main/stream/gamepadDriver.ts
+      - main/stream/session.ts
+      - main/stream/webcodecSession.ts
+      - scripts/patch-peasyo-sdl-lib.js
+      - scripts/install-ds4-gyro-native.js
 
 permissions:
   contents: read

@@ -1747,7 +1747,6 @@ const pushControllerState = (reason: string, options?: { force?: boolean }) => {
     controllerSetCallCount += 1;
     const now = Date.now();
     if (
-      hasControllerDebugActivity(controllerState) ||
       controllerSetCallCount <= 10 ||
       now - lastControllerDebugLogAt >= CONTROLLER_DEBUG_LOG_INTERVAL_MS
     ) {
