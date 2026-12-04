@@ -632,6 +632,21 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
       let tapActiveUntil = 0;
       let tapTriggerCount = 0;
 
+      // V5: optional stationary gyroscope bias calibration.
+      const gyroCalibrationEnabled =
+        process.env.PEASYO_DS4_GYRO_CALIBRATE === "1";
+
+      const calibrationTargetSamples = 90;
+      let calibrationSamples = 0;
+      let calibrationSumX = 0;
+      let calibrationSumY = 0;
+      let calibrationSumZ = 0;
+      let gyroBias: { x: number; y: number; z: number } | null = null;
+
+      onLog?.(
+        `node-sdl gyro calibration: enabled=${gyroCalibrationEnabled}`
+      );
+
       onLog?.(
         `node-sdl tap gate: enabled=${tapGateEnabled} ` +
         `threshold=${tapThreshold} holdMs=${tapHoldMs}`
@@ -682,14 +697,84 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
               tapActive = now < tapActiveUntil;
             }
 
+            // Read original SDL gyro values without changing axes.
+            const rawGyro = {
+              x: Number(g.x) || 0,
+              y: Number(g.y) || 0,
+              z: Number(g.z) || 0,
+            };
+
+            if (gyroCalibrationEnabled && !gyroBias) {
+              const gyroMagnitude = Math.hypot(
+                rawGyro.x, rawGyro.y, rawGyro.z
+              );
+
+              const accelMagnitude = Math.hypot(
+                rawAccel.x, rawAccel.y, rawAccel.z
+              );
+
+              const accelChange = previousRawAccel
+                ? Math.hypot(
+                    rawAccel.x - previousRawAccel.x,
+                    rawAccel.y - previousRawAccel.y,
+                    rawAccel.z - previousRawAccel.z
+                  )
+                : Infinity;
+
+              // Accept only consecutive stationary samples.
+              const stationary =
+                gyroMagnitude < 0.05 &&
+                accelMagnitude > 8.5 &&
+                accelMagnitude < 11.0 &&
+                accelChange < 0.35;
+
+              if (stationary) {
+                calibrationSamples++;
+                calibrationSumX += rawGyro.x;
+                calibrationSumY += rawGyro.y;
+                calibrationSumZ += rawGyro.z;
+
+                if (calibrationSamples >= calibrationTargetSamples) {
+                  gyroBias = {
+                    x: calibrationSumX / calibrationSamples,
+                    y: calibrationSumY / calibrationSamples,
+                    z: calibrationSumZ / calibrationSamples,
+                  };
+
+                  onLog?.(
+                    "node-sdl gyro calibration complete: " +
+                    JSON.stringify({
+                      samples: calibrationSamples,
+                      bias: gyroBias,
+                    })
+                  );
+                }
+              } else {
+                calibrationSamples = 0;
+                calibrationSumX = 0;
+                calibrationSumY = 0;
+                calibrationSumZ = 0;
+              }
+            }
+
             previousRawAccel = rawAccel;
 
+            // Preserve all real motion, including gentle
+            // rotations and sudden impacts.
+            const correctedGyro = gyroBias
+              ? {
+                  x: rawGyro.x - gyroBias.x,
+                  y: rawGyro.y - gyroBias.y,
+                  z: rawGyro.z - gyroBias.z,
+                }
+              : rawGyro;
+
             state.gyroX = !tapGateEnabled || tapActive
-              ? (Number(g.x) || 0) : 0;
+              ? correctedGyro.x : 0;
             state.gyroY = !tapGateEnabled || tapActive
-              ? (Number(g.y) || 0) : 0;
+              ? correctedGyro.y : 0;
             state.gyroZ = !tapGateEnabled || tapActive
-              ? (Number(g.z) || 0) : 0;
+              ? correctedGyro.z : 0;
 
             const effectiveAccel =
               !tapGateEnabled || tapActive
