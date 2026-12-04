@@ -619,6 +619,24 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
       motionInstanceId = id;
       sdl.controller.setMotionSensorEnabled(id, "accelerometer", true);
 
+      // DS4_TAP_GATE_V4 - opt-in experimental mode.
+      const tapGateEnabled =
+        process.env.PEASYO_DS4_TAP_GATE === "1";
+      const tapThreshold = 8;
+      const tapHoldMs = 250;
+
+      let previousRawAccel:
+        { x: number; y: number; z: number } | null = null;
+      let baselineAccel:
+        { x: number; y: number; z: number } | null = null;
+      let tapActiveUntil = 0;
+      let tapTriggerCount = 0;
+
+      onLog?.(
+        `node-sdl tap gate: enabled=${tapGateEnabled} ` +
+        `threshold=${tapThreshold} holdMs=${tapHoldMs}`
+      );
+
       let lastLog = 0;
 
       motionTimer = setInterval(() => {
@@ -633,13 +651,54 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           const state = deviceStates.get(deviceId);
 
           if (state) {
-            state.gyroX = Number(g.x) || 0;
-            state.gyroY = Number(g.y) || 0;
-            state.gyroZ = Number(g.z) || 0;
+            const rawAccel = {
+              x: Number(a.x) || 0,
+              y: Number(a.y) || 0,
+              z: Number(a.z) || 0,
+            };
 
-            state.accelX = Number(a.x) || 0;
-            state.accelY = Number(a.y) || 0;
-            state.accelZ = Number(a.z) || 0;
+            if (!baselineAccel) {
+              baselineAccel = { ...rawAccel };
+            }
+
+            let tapActive = false;
+
+            if (tapGateEnabled) {
+              const delta = previousRawAccel
+                ? Math.hypot(
+                    rawAccel.x - previousRawAccel.x,
+                    rawAccel.y - previousRawAccel.y,
+                    rawAccel.z - previousRawAccel.z
+                  )
+                : 0;
+
+              const now = Date.now();
+
+              if (delta >= tapThreshold) {
+                tapActiveUntil = now + tapHoldMs;
+                tapTriggerCount++;
+              }
+
+              tapActive = now < tapActiveUntil;
+            }
+
+            previousRawAccel = rawAccel;
+
+            state.gyroX = !tapGateEnabled || tapActive
+              ? (Number(g.x) || 0) : 0;
+            state.gyroY = !tapGateEnabled || tapActive
+              ? (Number(g.y) || 0) : 0;
+            state.gyroZ = !tapGateEnabled || tapActive
+              ? (Number(g.z) || 0) : 0;
+
+            const effectiveAccel =
+              !tapGateEnabled || tapActive
+                ? rawAccel
+                : baselineAccel;
+
+            state.accelX = effectiveAccel.x;
+            state.accelY = effectiveAccel.y;
+            state.accelZ = effectiveAccel.z;
 
             // Identity quaternion until orientation fusion is added.
             state.orientX = 0;
