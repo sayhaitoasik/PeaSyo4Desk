@@ -571,6 +571,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   let motionTimer: ReturnType<typeof setInterval> | null = null;
   let motionDeviceId: string | null = null;
   let motionInstanceId: number | null = null;
+  let latestMotionState: MutableControllerState | null = null;
 
   const stopMotionCapture = () => {
     if (motionTimer) clearInterval(motionTimer);
@@ -590,6 +591,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
 
     motionDeviceId = null;
     motionInstanceId = null;
+    latestMotionState = null;
   };
 
   const startMotionCapture = (deviceId: string, instanceId: unknown) => {
@@ -645,9 +647,11 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
             state.orientZ = 0;
             state.orientW = 1;
 
-            if (activeDeviceId === deviceId) {
-              emitState(state);
-            }
+            latestMotionState = cloneState(state);
+
+            // Forward new motion through whichever controller
+            // interface is currently supplying button/stick input.
+            emitActiveDeviceState();
           }
 
           const now = Date.now();
@@ -782,6 +786,22 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
 
   const emitState = (sourceState: MutableControllerState) => {
     const nextState = cloneState(sourceState);
+
+    // DS4_MOTION_SHARED_SOURCE_V1
+    // Motion belongs to the physical sensor, not the
+    // currently active controller input interface.
+    if (latestMotionState) {
+      nextState.gyroX = latestMotionState.gyroX;
+      nextState.gyroY = latestMotionState.gyroY;
+      nextState.gyroZ = latestMotionState.gyroZ;
+      nextState.accelX = latestMotionState.accelX;
+      nextState.accelY = latestMotionState.accelY;
+      nextState.accelZ = latestMotionState.accelZ;
+      nextState.orientX = latestMotionState.orientX;
+      nextState.orientY = latestMotionState.orientY;
+      nextState.orientZ = latestMotionState.orientZ;
+      nextState.orientW = latestMotionState.orientW;
+    }
 
     if (nextState.l2State > 0) {
       nextState.buttons |= CONTROLLER_ANALOG_BUTTONS.L2;
