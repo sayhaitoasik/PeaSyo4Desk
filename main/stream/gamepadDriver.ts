@@ -839,6 +839,12 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   let startupRescanDeadline = 0;
   let stateReconcileTimer: ReturnType<typeof setInterval> | null = null;
 
+  // COOP_DIAGNOSTIC_V1
+  // Observe independently tracked controllers without changing input.
+  const coopDiagnosticEnabled =
+    process.env.PEASYO_COOP_DIAGNOSTIC === "1";
+  let lastCoopDiagnosticAt = 0;
+
   const findJoystickDevice = (deviceId: string) => {
     const devices = Array.isArray(sdl?.joystick?.devices) ? sdl.joystick.devices : [];
     return devices.find((device: any) => resolveDeviceId(device) === deviceId) ?? null;
@@ -1558,6 +1564,28 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   const reconcileActiveDeviceStateFromSnapshot = () => {
     if (!started) {
       return;
+    }
+
+    if (coopDiagnosticEnabled &&
+        Date.now() - lastCoopDiagnosticAt >= 1000) {
+      lastCoopDiagnosticAt = Date.now();
+
+      const devices = Array.from(deviceStates.entries()).map(
+        ([deviceId, state]) => ({
+          deviceId,
+          active: deviceId === activeDeviceId,
+          buttons: state.buttons,
+          leftX: state.leftX,
+          leftY: state.leftY,
+          rightX: state.rightX,
+          rightY: state.rightY,
+        })
+      );
+
+      onLog?.(
+        "node-sdl coop diagnostic: " +
+        JSON.stringify({ count: devices.length, devices })
+      );
     }
 
     const entry = getActiveControllerEntry();

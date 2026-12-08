@@ -6,6 +6,7 @@ on:
     branches:
       - ds4-gyro-support
       - v7-stable-ds4-motion
+      - ps4-local-coop
     paths:
       - .github/workflows/build-ds4-gyro-app.yml
       - main/stream/gamepadDriver.ts
