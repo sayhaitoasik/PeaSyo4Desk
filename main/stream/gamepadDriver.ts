@@ -634,7 +634,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
 
       // V5: optional stationary gyroscope bias calibration.
       const gyroCalibrationEnabled =
-        process.env.PEASYO_DS4_GYRO_CALIBRATE === "1";
+        process.env.PEASYO_DS4_GYRO_CALIBRATE !== "0";
 
       const calibrationTargetSamples = 90;
       let calibrationSamples = 0;
@@ -784,7 +784,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
             // V6 diagnostic: compare SDL m/s^2 with g units.
             // Disabled by default until the native contract is verified.
             const accelInG =
-              process.env.PEASYO_DS4_ACCEL_G === "1";
+              process.env.PEASYO_DS4_ACCEL_G !== "0";
             const accelScale = accelInG ? 1 / 9.80665 : 1;
 
             state.accelX = effectiveAccel.x * accelScale;
