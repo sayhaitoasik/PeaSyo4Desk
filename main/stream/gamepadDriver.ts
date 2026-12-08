@@ -781,9 +781,15 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
                 ? rawAccel
                 : baselineAccel;
 
-            state.accelX = effectiveAccel.x;
-            state.accelY = effectiveAccel.y;
-            state.accelZ = effectiveAccel.z;
+            // V6 diagnostic: compare SDL m/s^2 with g units.
+            // Disabled by default until the native contract is verified.
+            const accelInG =
+              process.env.PEASYO_DS4_ACCEL_G === "1";
+            const accelScale = accelInG ? 1 / 9.80665 : 1;
+
+            state.accelX = effectiveAccel.x * accelScale;
+            state.accelY = effectiveAccel.y * accelScale;
+            state.accelZ = effectiveAccel.z * accelScale;
 
             // Identity quaternion until orientation fusion is added.
             state.orientX = 0;
