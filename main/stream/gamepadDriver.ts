@@ -839,6 +839,13 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   let startupRescanDeadline = 0;
   let stateReconcileTimer: ReturnType<typeof setInterval> | null = null;
 
+  // COOP_PLAYER1_LOCK_V2
+  // Opt-in diagnostic routing. Normal mode remains unchanged.
+  const coopLockEnabled = process.env.PEASYO_COOP_LOCK === "1";
+  const coopPlayer1PathMatch =
+    (process.env.PEASYO_COOP_P1_PATH_MATCH || "").trim().toLowerCase();
+  let lockedPlayerOneId: string | null = null;
+
   // COOP_DIAGNOSTIC_V1
   // Observe independently tracked controllers without changing input.
   const coopDiagnosticEnabled =
@@ -941,6 +948,13 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   };
 
   const emitState = (sourceState: MutableControllerState) => {
+    if (coopLockEnabled && sourceState !== idleState) {
+      if (!lockedPlayerOneId ||
+          deviceStates.get(lockedPlayerOneId) !== sourceState) {
+        return;
+      }
+    }
+
     const nextState = cloneState(sourceState);
 
     // DS4_MOTION_SHARED_SOURCE_V1
@@ -976,6 +990,15 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   };
 
   const emitActiveDeviceState = () => {
+    if (coopLockEnabled) {
+      const selected = lockedPlayerOneId
+        ? deviceStates.get(lockedPlayerOneId)
+        : null;
+
+      emitState(selected ?? idleState);
+      return;
+    }
+
     if (activeDeviceId) {
       const activeState = deviceStates.get(activeDeviceId);
       if (activeState) {
@@ -1068,6 +1091,10 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     controllerInstances.delete(deviceId);
     joystickInstances.delete(deviceId);
     deviceStates.delete(deviceId);
+    if (lockedPlayerOneId === deviceId) {
+      lockedPlayerOneId = null;
+      onLog?.(`node-sdl coop P1 disconnected: ${deviceId}`);
+    }
     deviceTriggerNormalizers.delete(deviceId);
     deviceTriggerBindings.delete(deviceId);
     deviceDigitalButtonBindings.delete(deviceId);
@@ -1272,9 +1299,22 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         triggerNormalizers,
         digitalButtonBindings
       );
-      if (!activeDeviceId) {
+      if (coopLockEnabled && !lockedPlayerOneId &&
+          String(device?.path || "").toLowerCase()
+            .includes(coopPlayer1PathMatch)) {
+        lockedPlayerOneId = deviceId;
+        activeDeviceId = deviceId;
+
+        onLog?.(
+          `node-sdl coop P1 locked: ${deviceId} ` +
+          `(${String(device?.path || "unknown")})`
+        );
+      }
+
+      if (!coopLockEnabled && !activeDeviceId) {
         activeDeviceId = deviceId;
       }
+
       emitActiveDeviceState();
 
       controller.on("axisMotion", () => {
@@ -1292,7 +1332,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         emitState(state);
       });
 
@@ -1311,7 +1353,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         emitState(state);
       });
 
@@ -1330,7 +1374,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         emitState(state);
       });
 
@@ -1359,7 +1405,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         onLog?.(`node-sdl controller remapped: ${deviceId}`);
         emitState(state);
       });
@@ -1376,6 +1424,10 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         }
         joystickInstances.delete(deviceId);
         deviceStates.delete(deviceId);
+        if (lockedPlayerOneId === deviceId) {
+          lockedPlayerOneId = null;
+          onLog?.(`node-sdl coop P1 disconnected: ${deviceId}`);
+        }
         deviceTriggerNormalizers.delete(deviceId);
         deviceTriggerBindings.delete(deviceId);
         deviceDigitalButtonBindings.delete(deviceId);
@@ -1403,7 +1455,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         emitState(state);
       });
 
@@ -1425,7 +1479,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         emitState(state);
       });
 
@@ -1447,7 +1503,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         emitState(state);
       });
 
@@ -1469,7 +1527,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           triggerNormalizers,
           digitalButtonBindings
         );
-        activeDeviceId = deviceId;
+        if (!coopLockEnabled) {
+          activeDeviceId = deviceId;
+        }
         emitState(state);
       });
 
@@ -1617,6 +1677,17 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   };
 
   const getActiveControllerEntry = () => {
+    if (coopLockEnabled) {
+      const selectedId = lockedPlayerOneId;
+      const selected = selectedId
+        ? controllerInstances.get(selectedId)
+        : null;
+
+      return selectedId && selected
+        ? { deviceId: selectedId, controller: selected }
+        : null;
+    }
+
     if (activeDeviceId) {
       const controller = controllerInstances.get(activeDeviceId);
       if (controller) {
@@ -1640,6 +1711,15 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   };
 
   const start = () => {
+    if (coopLockEnabled && !coopPlayer1PathMatch) {
+      onError?.(
+        new Error(
+          "Co-op P1 lock requires PEASYO_COOP_P1_PATH_MATCH."
+        )
+      );
+      return false;
+    }
+
     if (started) {
       syncDiscoveredDevices();
       emitActiveDeviceState();
@@ -1707,6 +1787,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     deviceTriggerBindings.clear();
     deviceDigitalButtonBindings.clear();
     activeDeviceId = null;
+    lockedPlayerOneId = null;
     sdl = null;
     started = false;
 
