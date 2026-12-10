@@ -846,6 +846,15 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     (process.env.PEASYO_COOP_P1_PATH_MATCH || "").trim().toLowerCase();
   let lockedPlayerOneId: string | null = null;
 
+  // COOP_PLAYER2_ASSIGNMENT_V4
+  // Track Player 2 independently; do not forward to Remote Play.
+  const coopPlayer2PathMatch =
+    (process.env.PEASYO_COOP_P2_PATH_MATCH || "")
+      .trim().toLowerCase();
+  const coopPlayer2Enabled =
+    coopLockEnabled && coopPlayer2PathMatch.length > 0;
+  let lockedPlayerTwoId: string | null = null;
+
   // COOP_DIAGNOSTIC_V1
   // Observe independently tracked controllers without changing input.
   const coopDiagnosticEnabled =
@@ -1091,6 +1100,10 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     controllerInstances.delete(deviceId);
     joystickInstances.delete(deviceId);
     deviceStates.delete(deviceId);
+    if (lockedPlayerTwoId === deviceId) {
+      lockedPlayerTwoId = null;
+      onLog?.(`node-sdl coop P2 disconnected: ${deviceId}`);
+    }
     if (lockedPlayerOneId === deviceId) {
       lockedPlayerOneId = null;
       onLog?.(`node-sdl coop P1 disconnected: ${deviceId}`);
@@ -1325,6 +1338,17 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         startMotionCapture(deviceId, device?.id);
       }
 
+      if (coopPlayer2Enabled && !lockedPlayerTwoId &&
+          deviceId !== lockedPlayerOneId &&
+          String(device?.path || "").toLowerCase()
+            .includes(coopPlayer2PathMatch)) {
+        lockedPlayerTwoId = deviceId;
+        onLog?.(
+          `node-sdl coop P2 assigned: ${deviceId} ` +
+          `(${String(device?.path || "unknown")})`
+        );
+      }
+
       if (!coopLockEnabled && !activeDeviceId) {
         activeDeviceId = deviceId;
       }
@@ -1438,6 +1462,10 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         }
         joystickInstances.delete(deviceId);
         deviceStates.delete(deviceId);
+        if (lockedPlayerTwoId === deviceId) {
+          lockedPlayerTwoId = null;
+          onLog?.(`node-sdl coop P2 disconnected: ${deviceId}`);
+        }
         if (lockedPlayerOneId === deviceId) {
           lockedPlayerOneId = null;
           onLog?.(`node-sdl coop P1 disconnected: ${deviceId}`);
@@ -1640,6 +1668,28 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
       return;
     }
 
+    if (coopPlayer2Enabled && lockedPlayerTwoId) {
+      const p2Id = lockedPlayerTwoId;
+      const p2Controller = controllerInstances.get(p2Id);
+      const p2State = deviceStates.get(p2Id);
+      const p2Joystick = joystickInstances.get(p2Id) ?? null;
+      const p2Bindings = deviceTriggerBindings.get(p2Id);
+      const p2Normalizers = deviceTriggerNormalizers.get(p2Id);
+      const p2DigitalBindings = deviceDigitalButtonBindings.get(p2Id);
+
+      if (p2Controller && p2State && p2Bindings &&
+          p2Normalizers && p2DigitalBindings) {
+        syncStateFromControllerInstance(
+          p2Controller,
+          p2Joystick,
+          p2State,
+          p2Bindings,
+          p2Normalizers,
+          p2DigitalBindings
+        );
+      }
+    }
+
     if (coopDiagnosticEnabled &&
         Date.now() - lastCoopDiagnosticAt >= 1000) {
       lastCoopDiagnosticAt = Date.now();
@@ -1660,6 +1710,27 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         "node-sdl coop diagnostic: " +
         JSON.stringify({ count: devices.length, devices })
       );
+
+      if (coopPlayer2Enabled) {
+        const p2State = lockedPlayerTwoId
+          ? deviceStates.get(lockedPlayerTwoId)
+          : null;
+
+        onLog?.(
+          "node-sdl coop P2 state: " +
+          JSON.stringify({
+            deviceId: lockedPlayerTwoId,
+            connected: Boolean(p2State),
+            buttons: p2State?.buttons ?? 0,
+            l2State: p2State?.l2State ?? 0,
+            r2State: p2State?.r2State ?? 0,
+            leftX: p2State?.leftX ?? 0,
+            leftY: p2State?.leftY ?? 0,
+            rightX: p2State?.rightX ?? 0,
+            rightY: p2State?.rightY ?? 0,
+          })
+        );
+      }
     }
 
     const entry = getActiveControllerEntry();
@@ -1802,6 +1873,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     deviceDigitalButtonBindings.clear();
     activeDeviceId = null;
     lockedPlayerOneId = null;
+    lockedPlayerTwoId = null;
     sdl = null;
     started = false;
 
