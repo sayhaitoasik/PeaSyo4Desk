@@ -1274,7 +1274,14 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
       const controller = sdl.controller.openDevice(device);
       onLog?.(`node-sdl controller connected: ${deviceId} (${String(device?.name || "unknown")})`);
       controllerInstances.set(deviceId, controller);
-      startMotionCapture(deviceId, device?.id);
+
+      // COOP_P1_MOTION_SOURCE_V3
+      // In co-op lock mode, wait until the selected P1
+      // interface is identified before starting motion.
+      if (!coopLockEnabled) {
+        startMotionCapture(deviceId, device?.id);
+      }
+
       const joystick = openJoystick(deviceId);
       if (joystick) {
         joystickInstances.set(deviceId, joystick);
@@ -1309,6 +1316,13 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           `node-sdl coop P1 locked: ${deviceId} ` +
           `(${String(device?.path || "unknown")})`
         );
+
+        // Only the selected P1 interface may own motion
+        // in experimental co-op lock mode.
+        onLog?.(
+          `node-sdl coop P1 motion source selected: ${deviceId}`
+        );
+        startMotionCapture(deviceId, device?.id);
       }
 
       if (!coopLockEnabled && !activeDeviceId) {
