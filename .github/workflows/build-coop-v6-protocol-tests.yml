@@ -1,0 +1,138 @@
+name: Co-op V6 - Couch Protocol Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ps4-local-coop
+    paths:
+      - .github/workflows/build-coop-v6-protocol-tests.yml
+
+permissions:
+  contents: read
+
+jobs:
+  couch-protocol-tests:
+    name: Linux x64 - Couch Join and Multi-pad Tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout PeaSyo4Desk
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify protected V4 baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          git cat-file -e '83fde9d^{commit}'
+          echo "V4 baseline verified."
+
+      - name: Install GCC 16 and build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y \
+            gcc-16 g++-16 cmake ninja-build \
+            pkg-config libssl-dev libcurl4-openssl-dev libopus-dev
+          g++-16 --version | head -1
+          cmake --version | head -1
+
+      - name: Download pinned native core
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir chiaki-core
+          git -C chiaki-core init -q
+          git -C chiaki-core remote add origin \
+            https://github.com/chiaki-ng/chiaki-ng-core.git
+          git -C chiaki-core fetch --depth 1 origin \
+            adf934e4b30b01c2767f259adda773540b5ac71c
+          git -C chiaki-core checkout --detach FETCH_HEAD
+          test "$(git -C chiaki-core rev-parse HEAD)" \
+            = "adf934e4b30b01c2767f259adda773540b5ac71c"
+
+      - name: Verify upstream multiplayer tests exist
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in \
+            tests/unit/core/net/protocol/remote_play/ctrl_feature_codec_tests.cpp \
+            tests/unit/core/net/protocol/remote_play/stream/controller_delivery_pads_tests.cpp \
+            tests/unit/core/play/adapters/session/console_commands_couch_tests.cpp
+          do
+            test -s "chiaki-core/$file"
+            echo "FOUND: $file"
+          done
+
+      - name: Configure low-memory test build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S chiaki-core -B chiaki-core/build-v6 \
+            -G Ninja \
+            -DCMAKE_C_COMPILER=gcc-16 \
+            -DCMAKE_CXX_COMPILER=g++-16 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG -g0" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -g0" \
+            -DLIBCHIAKING_UNITY_BUILD=OFF \
+            -DBUILD_TESTING=ON \
+            -DLIBCHIAKING_TESTS_PER_BINARY=ON \
+            2>&1 | tee configure-v6.log
+
+      - name: Compile multiplayer test suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build chiaki-core/build-v6 \
+            --parallel 2 \
+            --target \
+              core_net_protocol_remote_play_gtests \
+              core_play_adapters_session_gtests \
+            2>&1 | tee build-v6.log
+
+      - name: Test couch join and multi-pad feedback
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REMOTE="chiaki-core/build-v6/core_net_protocol_remote_play_gtests"
+          PLAY="chiaki-core/build-v6/core_play_adapters_session_gtests"
+
+          test -x "$REMOTE"
+          test -x "$PLAY"
+
+          "$REMOTE" \
+            --gtest_filter='CtrlFeatureCodec.EncodesACouchUserJoinAndRefusesBadArguments:CtrlFeatureCodec.EncodesCouchPadJoinsLeavesAndPasscodes:CtrlFeatureCodec.DecodesCouchReplies:CtrlFeatureCodec.DecodesCouchRepliesWithTrailingBytes:CtrlFeatureCodec.ReportsShortCouchRepliesAsMalformed:ControllerDeliveryPads.*' \
+            2>&1 | tee protocol-results.txt
+
+          "$PLAY" \
+            --gtest_filter='ConsoleCouchCommands.*' \
+            2>&1 | tee couch-results.txt
+
+          grep -Fq '[ RUN      ] CtrlFeatureCodec.EncodesCouchPadJoinsLeavesAndPasscodes' protocol-results.txt
+          grep -Fq '[ RUN      ] ControllerDeliveryPads.' protocol-results.txt
+          grep -Fq '[ RUN      ] ConsoleCouchCommands.' couch-results.txt
+
+          grep -Fq '[  PASSED  ]' protocol-results.txt
+          grep -Fq '[  PASSED  ]' couch-results.txt
+
+          echo "V6 targeted multiplayer tests: PASSED"
+
+      - name: Upload V6 test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V6-Couch-Protocol-Test-Results
+          path: |
+            configure-v6.log
+            build-v6.log
+            protocol-results.txt
+            couch-results.txt
+            chiaki-core/build-v6/CMakeCache.txt
+          if-no-files-found: ignore
+          retention-days: 14
