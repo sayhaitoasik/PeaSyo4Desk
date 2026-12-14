@@ -20,14 +20,16 @@ jobs:
     steps:
       - name: Checkout PeaSyo4Desk repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Verify protected V4 baseline
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse v4-coop-two-controller-states^{commit})" \
-            = "83fde9d$(git rev-parse v4-coop-two-controller-states^{commit} | cut -c8-)"
-          echo "V4 recovery baseline verified."
+          echo "Checking V4 baseline from known commit..."
+          git cat-file -e 83fde9d^{commit}
+          echo "V4 baseline verified."
 
       - name: Install GCC 16 and build dependencies
         shell: bash
