@@ -1,3 +1,4 @@
+import { collectCoopLiveSnapshots, type CoopLiveSnapshot } from "./coopLiveSnapshots";
 import {
   createTriggerNormalizerState,
   normalizeTriggerUnit,
@@ -73,6 +74,7 @@ type ControllerStateSnapshot = {
 
 type NodeGamepadDriverOptions = {
   onStateChange: (state: ControllerStateSnapshot) => void;
+  onCoopSnapshot?: (snapshot: CoopLiveSnapshot) => void;
   onError?: (error: Error) => void;
   onLog?: (message: string) => void;
   buttonMapping?: unknown;
@@ -1663,6 +1665,40 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     stateReconcileTimer = null;
   };
 
+  // COOP_V9_LIVE_BRIDGE - diagnostic only.
+  // P1 and P2 snapshots are never sent through the PS4 stream here.
+  const emitCoopV9Snapshots = () => {
+    if (
+      !coopLockEnabled ||
+      !coopPlayer2Enabled ||
+      process.env.PEASYO_COOP_V9_DIAGNOSTIC !== "1" ||
+      !options.onCoopSnapshot
+    ) {
+      return;
+    }
+
+    const player1 = lockedPlayerOneId
+      ? deviceStates.get(lockedPlayerOneId) ?? null
+      : null;
+
+    const player2 = lockedPlayerTwoId
+      ? deviceStates.get(lockedPlayerTwoId) ?? null
+      : null;
+
+    const snapshots = collectCoopLiveSnapshots(player1, player2);
+
+    for (const snapshot of snapshots) {
+      try {
+        options.onCoopSnapshot(snapshot);
+      } catch (error) {
+        onLog?.(
+          "node-sdl coop V9 diagnostic callback failed: " +
+          String(error)
+        );
+      }
+    }
+  };
+
   const reconcileActiveDeviceStateFromSnapshot = () => {
     if (!started) {
       return;
@@ -1735,6 +1771,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
 
     const entry = getActiveControllerEntry();
     if (!entry) {
+      emitCoopV9Snapshots();
       return;
     }
 
@@ -1759,6 +1796,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     );
     activeDeviceId = entry.deviceId;
     emitState(state);
+    emitCoopV9Snapshots();
   };
 
   const getActiveControllerEntry = () => {

@@ -1,0 +1,62 @@
+name: Co-op V9 - Live DS4 Bridge Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ps4-local-coop
+    paths:
+      - main/stream/coopLiveSnapshots.ts
+      - main/stream/coopStateBridge.ts
+      - main/stream/gamepadDriver.ts
+      - main/stream/session.ts
+      - scripts/test-coop-v9-live-bridge.mjs
+      - .github/workflows/build-coop-v9-live-bridge.yml
+
+permissions:
+  contents: read
+
+jobs:
+  live-bridge-tests:
+    name: P1 P2 Live Snapshot Bridge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify protected baselines
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'v7-motion-stable^{commit}')" \
+            = "$(git rev-parse 'bdd5109^{commit}')"
+          test "$(git rev-parse 'v4-coop-two-controller-states^{commit}')" \
+            = "$(git rev-parse '83fde9d^{commit}')"
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run V8 and V9 bridge tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types \
+            --test \
+            scripts/test-coop-state-bridge.mjs \
+            scripts/test-coop-v9-live-bridge.mjs \
+            2>&1 | tee coop-v9-results.txt
+
+      - name: Upload V9 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V9-Live-Bridge-Results
+          path: coop-v9-results.txt
+          if-no-files-found: ignore
+          retention-days: 14

@@ -9,6 +9,7 @@ import type { WebContents } from "electron";
 import ffmpeg from "fluent-ffmpeg";
 import WS from "ws";
 import peasyo from "../peasyoLib";
+import { toNativeCoopState } from "./coopStateBridge";
 import {
   createNodeGamepadDriver,
   type ControllerStateSnapshot as NodeControllerStateSnapshot,
@@ -1829,7 +1830,50 @@ const startNodeGamepadDriver = (settings: StreamSessionSettings | null | undefin
   }
 
   if (!nodeGamepadDriver) {
+    const lastV9LogAt: Record<0 | 1, number> = {
+      0: 0,
+      1: 0,
+    };
+
     nodeGamepadDriver = createNodeGamepadDriver({
+      onCoopSnapshot:
+        process.env.PEASYO_COOP_V9_DIAGNOSTIC === "1"
+          ? (snapshot) => {
+              const native = toNativeCoopState(
+                snapshot.slot,
+                snapshot.state
+              );
+
+              const now = Date.now();
+              if (now - lastV9LogAt[snapshot.slot] < 1000) {
+                return;
+              }
+
+              lastV9LogAt[snapshot.slot] = now;
+
+              log(
+                "node-sdl coop V9 bridge:",
+                JSON.stringify({
+                  slot: native.controller_id,
+                  connected: snapshot.connected,
+                  buttons: native.buttons,
+                  l2: native.l2,
+                  r2: native.r2,
+                  left_x: native.left_x,
+                  left_y: native.left_y,
+                  right_x: native.right_x,
+                  right_y: native.right_y,
+                  gyro_x: native.gyro_x,
+                  gyro_y: native.gyro_y,
+                  gyro_z: native.gyro_z,
+                  motionNote:
+                    snapshot.slot === 1
+                      ? "P2 independent motion not yet implemented"
+                      : "P1 captured motion",
+                })
+              );
+            }
+          : undefined,
       onStateChange: (state) => {
         applyNodeControllerState(state, "node-sdl:state");
       },
