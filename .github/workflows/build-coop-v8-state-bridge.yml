@@ -1,0 +1,58 @@
+name: Co-op V8 - Real DS4 State Bridge
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ps4-local-coop
+    paths:
+      - main/stream/coopStateBridge.ts
+      - scripts/test-coop-state-bridge.mjs
+      - .github/workflows/build-coop-v8-state-bridge.yml
+
+permissions:
+  contents: read
+
+jobs:
+  state-bridge-test:
+    name: Actual PeaSyo4Desk Snapshot Mapping
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify protected baselines
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse 'v7-motion-stable^{commit}')" \
+            = "$(git rev-parse 'bdd5109^{commit}')"
+          test "$(git rev-parse 'v4-coop-two-controller-states^{commit}')" \
+            = "$(git rev-parse '83fde9d^{commit}')"
+
+      - name: Configure Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run real snapshot bridge tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          node --experimental-strip-types \
+            --test scripts/test-coop-state-bridge.mjs \
+            2>&1 | tee coop-v8-results.txt
+
+      - name: Upload V8 test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V8-DS4-State-Bridge-Results
+          path: coop-v8-results.txt
+          if-no-files-found: ignore
+          retention-days: 14
