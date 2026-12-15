@@ -71,6 +71,57 @@ jobs:
             throw "Unexpected upstream revision"
           }
 
+      - name: Apply isolated MSVC compatibility patches
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          function Replace-Exact($Relative, $Old, $New) {
+            $Path = Join-Path "chiaki-core" $Relative
+            $Text = [System.IO.File]::ReadAllText(
+              (Resolve-Path $Path).Path
+            )
+
+            if (!$Text.Contains($Old)) {
+              throw "Expected upstream source not found: $Relative"
+            }
+
+            $Text = $Text.Replace($Old, $New)
+
+            [System.IO.File]::WriteAllText(
+              (Resolve-Path $Path).Path,
+              $Text
+            )
+          }
+
+          # Detect kind() methods before inspecting kind fields.
+          Replace-Exact `
+            "src/core/utils/diagnostics/trace.hpp" `
+            'else if constexpr (requires { error.kind; })' `
+            'else if constexpr (requires { error.kind(); }) return error_code(error.kind()); else if constexpr (requires { error.kind; })'
+
+          # Refer directly to the static operation descriptor.
+          Replace-Exact `
+            "src/core/users/ports/authorised_request.cpp" `
+            'operation.name, psn::graphql::GraphqlError::Kind::malformed' `
+            'psn::graphql::authenticated::get_subscriptions.name, psn::graphql::GraphqlError::Kind::malformed'
+
+          # Avoid narrow-integer right-shift warnings.
+          Replace-Exact `
+            "src/core/utils/bytes/endian.hpp" `
+            'value = static_cast<T>(value >> 8U);' `
+            'value = static_cast<T>(static_cast<std::uint64_t>(value) >> 8U);'
+
+          # Feasibility build only: record warnings without making
+          # unrelated MSVC warnings fatal. Do not modify upstream Git.
+          Replace-Exact `
+            "cmake/Toolchain.cmake" `
+            '/w14826 /w14905 /w14906 /w14928 /WX)' `
+            '/w14826 /w14905 /w14906 /w14928 /WX-)'
+
+          Write-Host "MSVC compatibility patches applied."
+          git -C chiaki-core diff --stat
+
       - name: Configure MSVC C++23 environment
         shell: cmd
         run: |
