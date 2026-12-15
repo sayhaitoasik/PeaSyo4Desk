@@ -128,3 +128,16 @@ test("P1 and P2 analog fields survive conversion", () => {
   assert.equal(p2.r2, 230);
   assert.equal(p2.right_y, -900);
 });
+
+test("V9 WebCodec callback is registered", () => {
+  const webcodec = readFileSync(
+    "main/stream/webcodecSession.ts",
+    "utf8"
+  );
+
+  assert.match(webcodec, /COOP_V9_WEBCODEC_BRIDGE/);
+  assert.match(webcodec, /onCoopSnapshot:/);
+  assert.match(webcodec, /PEASYO_COOP_V9_DIAGNOSTIC/);
+  assert.match(webcodec, /toNativeCoopState/);
+  assert.match(webcodec, /node-sdl coop V9 bridge:/);
+});
