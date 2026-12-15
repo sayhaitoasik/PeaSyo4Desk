@@ -1,0 +1,191 @@
+name: Co-op V7 - Two DS4 Adapter Prototype
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ps4-local-coop
+    paths:
+      - .github/workflows/build-coop-v7-adapter-test.yml
+
+permissions:
+  contents: read
+
+jobs:
+  adapter-test:
+    name: Two Controller Native Queue Test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout protected project
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify protected baselines
+        shell: bash
+        run: |
+          set -euo pipefail
+          git cat-file -e 'bdd5109^{commit}'
+          git cat-file -e '83fde9d^{commit}'
+          echo "Stable gyro and V4 controller baseline verified."
+
+      - name: Install native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y \
+            gcc-16 g++-16 cmake ninja-build \
+            pkg-config libssl-dev \
+            libcurl4-openssl-dev libopus-dev
+
+      - name: Download pinned upstream core
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir chiaki-core
+          git -C chiaki-core init -q
+          git -C chiaki-core remote add origin \
+            https://github.com/chiaki-ng/chiaki-ng-core.git
+          git -C chiaki-core fetch --depth 1 origin \
+            adf934e4b30b01c2767f259adda773540b5ac71c
+          git -C chiaki-core checkout --detach FETCH_HEAD
+          test "$(git -C chiaki-core rev-parse HEAD)" \
+            = "adf934e4b30b01c2767f259adda773540b5ac71c"
+
+      - name: Add isolated two-controller test
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          FILE="chiaki-core/tests/unit/core/play/adapters/session/controllers_seats_tests.cpp"
+          test -f "$FILE"
+
+          cat >> "$FILE" <<'CPP'
+
+          // Co-op adapter prototype: synthetic DS4 snapshots only.
+          // This test runs on a disposable GitHub runner.
+          namespace play_test {
+
+          TEST(CoopV7Adapter, RoutesTwoIndependentDS4SnapshotsWithoutCrossTalk) {
+            ControllersRig rig;
+            rig.start();
+
+            auto player1 = ControllersRig::sample(0x10);
+            player1.left_x = 100;
+            player1.gyro_x = 0.25F;
+
+            auto player2 = ControllersRig::sample(0x20);
+            player2.left_x = -200;
+            player2.gyro_x = -0.5F;
+
+            const auto seat0 = ControllersRig::host;
+            const auto seat1 = ControllersRig::seat(1);
+
+            ASSERT_TRUE(rig.queue().send(seat0, player1));
+            ASSERT_TRUE(rig.queue().send(seat1, player2));
+
+            EXPECT_EQ(rig.queue().pending(seat0), 1U);
+            EXPECT_EQ(rig.queue().pending(seat1), 1U);
+
+            ASSERT_TRUE(rig.queue().flush());
+
+            const auto& received = rig.session().controllers;
+            ASSERT_EQ(received.size(), 2U);
+
+            EXPECT_EQ(received[0].controller_id, 0U);
+            EXPECT_EQ(received[0].buttons, 0x10U);
+            EXPECT_EQ(received[0].left_x, 100);
+            EXPECT_FLOAT_EQ(received[0].gyro_x, 0.25F);
+
+            EXPECT_EQ(received[1].controller_id, 1U);
+            EXPECT_EQ(received[1].buttons, 0x20U);
+            EXPECT_EQ(received[1].left_x, -200);
+            EXPECT_FLOAT_EQ(received[1].gyro_x, -0.5F);
+
+            // Player 2 changes input while Player 1 remains unchanged.
+            player2.buttons = 0x40;
+            player2.left_x = -300;
+            player2.gyro_x = 1.25F;
+
+            ASSERT_TRUE(rig.queue().send(seat1, player2));
+            ASSERT_TRUE(rig.queue().flush());
+
+            ASSERT_EQ(received.size(), 3U);
+
+            EXPECT_EQ(received[2].controller_id, 1U);
+            EXPECT_EQ(received[2].buttons, 0x40U);
+            EXPECT_EQ(received[2].left_x, -300);
+            EXPECT_FLOAT_EQ(received[2].gyro_x, 1.25F);
+
+            // Previously delivered P1 values remain intact.
+            EXPECT_EQ(received[0].controller_id, 0U);
+            EXPECT_EQ(received[0].buttons, 0x10U);
+            EXPECT_FLOAT_EQ(received[0].gyro_x, 0.25F);
+
+            EXPECT_EQ(rig.queue().pending(), 0U);
+          }
+
+          }  // namespace play_test
+          CPP
+
+          echo "Two-controller adapter test added to disposable core."
+
+      - name: Configure native test build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S chiaki-core -B chiaki-core/build-v7 \
+            -G Ninja \
+            -DCMAKE_C_COMPILER=gcc-16 \
+            -DCMAKE_CXX_COMPILER=g++-16 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS_RELEASE="-O1 -DNDEBUG -g0" \
+            -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -g0" \
+            -DLIBCHIAKING_UNITY_BUILD=OFF \
+            -DBUILD_TESTING=ON \
+            2>&1 | tee configure-v7.log
+
+      - name: Compile controller test executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build chiaki-core/build-v7 \
+            --parallel 2 \
+            --target core_play_adapters_session_gtests \
+            2>&1 | tee build-v7.log
+
+      - name: Verify Player 1 and Player 2 routing
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          EXE="chiaki-core/build-v7/core_play_adapters_session_gtests"
+
+          test -x "$EXE"
+
+          "$EXE" \
+            --gtest_filter='CoopV7Adapter.RoutesTwoIndependentDS4SnapshotsWithoutCrossTalk' \
+            2>&1 | tee adapter-results.txt
+
+          grep -Fq \
+            '[ RUN      ] CoopV7Adapter.RoutesTwoIndependentDS4SnapshotsWithoutCrossTalk' \
+            adapter-results.txt
+
+          grep -Fq '[  PASSED  ] 1 test.' adapter-results.txt
+
+          echo "Two-controller routing isolation: PASS"
+
+      - name: Upload adapter test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V7-Adapter-Test-Results
+          path: |
+            configure-v7.log
+            build-v7.log
+            adapter-results.txt
+          if-no-files-found: ignore
+          retention-days: 14
