@@ -142,7 +142,7 @@ jobs:
             "-A", "x64",
             "-DBUILD_TESTING=OFF",
             "-DLIBCHIAKING_UNITY_BUILD=OFF",
-            "-DLIBCHIAKING_KAKUSAN=OFF",
+            "-DLIBCHIAKING_KAKUSAN=ON",
             "-DLIBCHIAKING_CLOUD=OFF",
             "-DLIBCHIAKING_MEDIA_OPUS=OFF",
             "-DLIBCHIAKING_CURL=OFF",
