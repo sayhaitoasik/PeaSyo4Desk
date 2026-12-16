@@ -162,7 +162,7 @@ jobs:
             "-B", "chiaki-core/build-v10",
             "-G", "Visual Studio 17 2022",
             "-A", "x64",
-            "-DBUILD_TESTING=OFF",
+            "-DBUILD_TESTING=ON",
             "-DLIBCHIAKING_UNITY_BUILD=OFF",
             "-DLIBCHIAKING_KAKUSAN=ON",
             "-DLIBCHIAKING_CLOUD=OFF",
@@ -186,7 +186,7 @@ jobs:
 
           cmake --build chiaki-core/build-v10 `
             --config Release `
-            --target v10_native_smoke `
+            --target v10_native_smoke core_play_adapters_session_gtests `
             --parallel 2 `
             2>&1 | Tee-Object -FilePath build-v10.log
 
@@ -225,6 +225,45 @@ jobs:
 
           Write-Host "Windows native API smoke test passed."
 
+      - name: Execute V10.3 native controller queue tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = @(
+            Get-ChildItem "chiaki-core/build-v10" `
+              -Recurse -Filter "core_play_adapters_session_gtests.exe" `
+              -ErrorAction SilentlyContinue
+          ) | Select-Object -First 1
+
+          if (!$exe) {
+            throw "Native controller queue test executable missing"
+          }
+
+          $filter = "ControllersQueue.*:ControllerSeats.*:ControllerPads.*"
+
+          Write-Host "===== V10.3 NATIVE CONTROLLER QUEUE ====="
+          Write-Host "Executable: $($exe.FullName)"
+          Write-Host "Filter: $filter"
+
+          & $exe.FullName "--gtest_filter=$filter" `
+            "--gtest_color=no" 2>&1 |
+            Tee-Object -FilePath queue-v10.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Native controller queue tests failed"
+          }
+
+          $log = Get-Content queue-v10.log -Raw
+
+          if ($log -notmatch "\[\s*PASSED\s*\]" -or
+              $log -notmatch "ControllersQueue" -or
+              $log -notmatch "ControllerSeats") {
+            throw "Expected controller queue test results missing"
+          }
+
+          Write-Host "V10_NATIVE_QUEUE_PASS"
+
       - name: Verify Windows library
         shell: pwsh
         run: |
@@ -256,6 +295,7 @@ jobs:
             build-v10.log
             library-v10.txt
             smoke-v10.log
+            queue-v10.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore
           retention-days: 14
