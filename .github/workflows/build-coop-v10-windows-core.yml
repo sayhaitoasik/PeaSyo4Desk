@@ -122,6 +122,28 @@ jobs:
           Write-Host "MSVC compatibility patches applied."
           git -C chiaki-core diff --stat
 
+      - name: Register standalone Windows API smoke executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $cmakeFile = "chiaki-core/CMakeLists.txt"
+
+          $addition = @'
+
+          # V10.2 isolated Windows API smoke executable
+          add_executable(v10_native_smoke
+            "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/coop-v10-native-smoke.cpp")
+          target_include_directories(v10_native_smoke PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include")
+          target_link_libraries(v10_native_smoke PRIVATE libchiaking)
+          target_compile_features(v10_native_smoke PRIVATE cxx_std_23)
+'@
+
+          Add-Content -Path $cmakeFile -Value $addition
+
+          Write-Host "Standalone smoke target registered."
+
       - name: Configure MSVC C++23 environment
         shell: cmd
         run: |
@@ -164,13 +186,44 @@ jobs:
 
           cmake --build chiaki-core/build-v10 `
             --config Release `
-            --target libchiaking `
+            --target v10_native_smoke `
             --parallel 2 `
             2>&1 | Tee-Object -FilePath build-v10.log
 
           if ($LASTEXITCODE -ne 0) {
             throw "Windows native compilation failed"
           }
+
+      - name: Execute V10.2 Windows native API smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = @(
+            Get-ChildItem "chiaki-core/build-v10" `
+              -Recurse -Filter "v10_native_smoke.exe" `
+              -ErrorAction SilentlyContinue
+          ) | Select-Object -First 1
+
+          if (!$exe) {
+            throw "Native smoke executable was not produced."
+          }
+
+          Write-Host "Executing:" $exe.FullName
+
+          & $exe.FullName 2>&1 |
+            Tee-Object -FilePath smoke-v10.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Native API smoke test failed."
+          }
+
+          if (!(Select-String -Path smoke-v10.log `
+              -SimpleMatch "V10_NATIVE_SMOKE_PASS" -Quiet)) {
+            throw "Expected success marker missing."
+          }
+
+          Write-Host "Windows native API smoke test passed."
 
       - name: Verify Windows library
         shell: pwsh
@@ -202,6 +255,7 @@ jobs:
             configure-v10.log
             build-v10.log
             library-v10.txt
+            smoke-v10.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore
           retention-days: 14
