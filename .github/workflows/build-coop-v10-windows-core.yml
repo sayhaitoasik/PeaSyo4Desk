@@ -264,6 +264,50 @@ jobs:
 
           Write-Host "V10_NATIVE_QUEUE_PASS"
 
+      - name: Execute V10.4 PS4 couch protocol tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = @(
+            Get-ChildItem "chiaki-core/build-v10" `
+              -Recurse -Filter "core_play_adapters_session_gtests.exe" `
+              -ErrorAction SilentlyContinue
+          ) | Select-Object -First 1
+
+          if (!$exe) {
+            throw "Native session test executable missing"
+          }
+
+          $filter = "ConsoleSeatsPs4.*:ConsoleCouchCommands.*:ConsoleSeatsCommands.*"
+
+          Write-Host "===== V10.4 PS4 COUCH PROTOCOL ====="
+          Write-Host "Executable: $($exe.FullName)"
+          Write-Host "Filter: $filter"
+
+          & $exe.FullName "--gtest_filter=$filter" `
+            "--gtest_color=no" 2>&1 |
+            Tee-Object -FilePath couch-v10.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "PS4 couch protocol tests failed"
+          }
+
+          $log = Get-Content couch-v10.log -Raw
+
+          if ($log -notmatch 'ConsoleSeatsPs4' -or
+              $log -notmatch 'ConsoleCouchCommands' -or
+              $log -notmatch 'ConsoleSeatsCommands' -or
+              $log -notmatch '\[\s*PASSED\s*\]') {
+            throw "Expected PS4 couch test results missing"
+          }
+
+          if ($log -notmatch '21 tests\.') {
+            throw "Expected 21 successful tests"
+          }
+
+          Write-Host "V10_PS4_COUCH_PASS"
+
       - name: Verify Windows library
         shell: pwsh
         run: |
@@ -296,6 +340,7 @@ jobs:
             library-v10.txt
             smoke-v10.log
             queue-v10.log
+            couch-v10.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore
           retention-days: 14
