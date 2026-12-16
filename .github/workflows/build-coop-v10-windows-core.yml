@@ -138,7 +138,7 @@ jobs:
             "${CMAKE_CURRENT_SOURCE_DIR}/include")
           target_link_libraries(v10_native_smoke PRIVATE libchiaking)
           target_compile_features(v10_native_smoke PRIVATE cxx_std_23)
-'@
+          '@
 
           Add-Content -Path $cmakeFile -Value $addition
 
