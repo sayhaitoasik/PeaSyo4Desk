@@ -1,0 +1,50 @@
+name: Co-op V11 - Native Seat Adapter
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ps4-local-coop
+    paths:
+      - main/stream/coopNativeSeatAdapter.ts
+      - main/stream/coopStateBridge.ts
+      - main/stream/coopLiveSnapshots.ts
+      - scripts/test-coop-v11-seat-adapter.mjs
+      - .github/workflows/build-coop-v11-seat-adapter.yml
+
+permissions:
+  contents: read
+
+jobs:
+  adapter-tests:
+    name: V11 Independent Controller Routing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run V11 controller adapter tests
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          node --experimental-strip-types \
+            --test \
+            scripts/test-coop-v11-seat-adapter.mjs \
+            2>&1 | tee coop-v11-results.txt
+
+      - name: Upload V11 results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V11-Seat-Adapter-Results
+          path: coop-v11-results.txt
+          if-no-files-found: ignore
+          retention-days: 14
