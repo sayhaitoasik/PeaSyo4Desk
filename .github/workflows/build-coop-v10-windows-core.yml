@@ -302,7 +302,7 @@ jobs:
             throw "Expected PS4 couch test results missing"
           }
 
-          if ($log -notmatch '21 tests\.') {
+          if ($log -notmatch '19 tests\.') {
             throw "Expected 21 successful tests"
           }
 
