@@ -21,6 +21,7 @@ on:
       - native/coop-session/registration_import.hpp
       - scripts/coop-v11-registration-import-smoke.cpp
       - scripts/coop-v11-native-real-import.cpp
+      - scripts/coop-v11-live-session-probe.cpp
       - scripts/coop-v11-local-native-bridge.js
 
 permissions:
@@ -229,6 +230,17 @@ jobs:
           target_link_libraries(v11_native_registration PRIVATE
             libchiaking_chiaki_ng)
           target_compile_features(v11_native_registration PRIVATE cxx_std_23)
+
+          # V11.15 explicit, bounded PS4 live-session probe
+          add_executable(v11_live_session_probe
+            "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/coop-v11-live-session-probe.cpp")
+          target_include_directories(v11_live_session_probe PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/..")
+          target_link_libraries(v11_live_session_probe PRIVATE
+            libchiaking_chiaki_ng)
+          target_compile_features(v11_live_session_probe PRIVATE cxx_std_23)
+
           '@
 
           Add-Content -Path $cmakeFile -Value $addition
@@ -303,7 +315,7 @@ jobs:
 
           cmake --build chiaki-core/build-v10 `
             --config Release `
-            --target v10_native_smoke v11_native_seat_smoke v11_session_owner_smoke v11_home_start_smoke v11_media_bridge_smoke v11_runtime_smoke v11_runtime_open_smoke v11_registration_import_smoke v11_native_registration core_play_adapters_session_gtests `
+            --target v10_native_smoke v11_native_seat_smoke v11_session_owner_smoke v11_home_start_smoke v11_media_bridge_smoke v11_runtime_smoke v11_runtime_open_smoke v11_registration_import_smoke v11_native_registration v11_live_session_probe core_play_adapters_session_gtests `
             --parallel 2 `
             2>&1 | Tee-Object -FilePath build-v10.log
 
@@ -682,6 +694,30 @@ jobs:
 
           Write-Host "V11_NATIVE_STDIN_BRIDGE_VALIDATED"
 
+      - name: V11.15 offline live-probe self-test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Get-ChildItem "chiaki-core/build-v10" `
+            -Recurse -Filter "v11_live_session_probe.exe" |
+            Select-Object -First 1
+
+          if (!$exe) { throw "V11.15 probe executable missing" }
+
+          & $exe.FullName --self-test 2>&1 |
+            Tee-Object -FilePath live-probe-v11.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "V11.15 self-test failed"
+          }
+
+          if (!(Select-String -Path live-probe-v11.log `
+              -SimpleMatch "V11_LIVE_PROBE_SELF_TEST_PASS" -Quiet)) {
+            throw "V11.15 success marker missing"
+          }
+
+          Write-Host "V11_LIVE_PROBE_OFFLINE_VALIDATED"
+
       - name: Verify Windows library
         shell: pwsh
         run: |
@@ -763,6 +799,7 @@ jobs:
             registration-v11.log
             native-registration-v11.log
             native-bridge-v11.log
+            live-probe-v11.log
             dependencies-v11.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore

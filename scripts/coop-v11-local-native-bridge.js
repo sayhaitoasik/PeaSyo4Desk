@@ -290,10 +290,18 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (_) {
-  console.error("V11_LOCAL_NATIVE_BRIDGE_FAILED");
-  console.error("ERROR_DETAILS=SUPPRESSED");
-  process.exitCode=1;
+if (require.main === module) {
+  try {
+    main();
+  } catch (_) {
+    console.error("V11_LOCAL_NATIVE_BRIDGE_FAILED");
+    console.error("ERROR_DETAILS=SUPPRESSED");
+    process.exitCode=1;
+  }
 }
+
+module.exports = {
+  realRecord,
+  syntheticRecord,
+  decryptPeasyo
+};
