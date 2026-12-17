@@ -20,6 +20,7 @@ on:
       - scripts/coop-v11-runtime-open-smoke.cpp
       - native/coop-session/registration_import.hpp
       - scripts/coop-v11-registration-import-smoke.cpp
+      - scripts/coop-v11-native-real-import.cpp
 
 permissions:
   contents: read
@@ -216,6 +217,17 @@ jobs:
           target_link_libraries(v11_registration_import_smoke PRIVATE
             libchiaking_chiaki_ng)
           target_compile_features(v11_registration_import_smoke PRIVATE cxx_std_23)
+
+
+          # V11.12 isolated Windows registration reader
+          add_executable(v11_native_registration
+            "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/coop-v11-native-real-import.cpp")
+          target_include_directories(v11_native_registration PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/..")
+          target_link_libraries(v11_native_registration PRIVATE
+            libchiaking_chiaki_ng)
+          target_compile_features(v11_native_registration PRIVATE cxx_std_23)
           '@
 
           Add-Content -Path $cmakeFile -Value $addition
@@ -290,7 +302,7 @@ jobs:
 
           cmake --build chiaki-core/build-v10 `
             --config Release `
-            --target v10_native_smoke v11_native_seat_smoke v11_session_owner_smoke v11_home_start_smoke v11_media_bridge_smoke v11_runtime_smoke v11_runtime_open_smoke v11_registration_import_smoke core_play_adapters_session_gtests `
+            --target v10_native_smoke v11_native_seat_smoke v11_session_owner_smoke v11_home_start_smoke v11_media_bridge_smoke v11_runtime_smoke v11_runtime_open_smoke v11_registration_import_smoke v11_native_registration core_play_adapters_session_gtests `
             --parallel 2 `
             2>&1 | Tee-Object -FilePath build-v10.log
 
@@ -615,6 +627,35 @@ jobs:
 
           Write-Host "V11_REGISTRATION_VALIDATED"
 
+      - name: Execute V11.12 native registration reader
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = Get-ChildItem "chiaki-core/build-v10" `
+            -Recurse -Filter "v11_native_registration.exe" |
+            Select-Object -First 1
+
+          if (!$exe) {
+            throw "V11.12 executable missing"
+          }
+
+          & $exe.FullName --self-test 2>&1 |
+            Tee-Object -FilePath native-registration-v11.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "V11.12 synthetic registration failed"
+          }
+
+          if (!(Select-String `
+              -Path native-registration-v11.log `
+              -SimpleMatch "V11_NATIVE_REGISTRATION_PASS" `
+              -Quiet)) {
+            throw "V11.12 success marker missing"
+          }
+
+          Write-Host "V11_NATIVE_REGISTRATION_VALIDATED"
+
       - name: Verify Windows library
         shell: pwsh
         run: |
@@ -655,6 +696,7 @@ jobs:
             runtime-v11.log
             runtime-open-v11.log
             registration-v11.log
+            native-registration-v11.log
             dependencies-v11.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore
