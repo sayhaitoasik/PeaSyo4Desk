@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <utility>
 
 namespace peasyo_coop {
@@ -36,14 +37,14 @@ class SessionOwner {
       if (state == SessionState::connecting ||
           state == SessionState::leaving ||
           state == SessionState::ended) {
-        if (owner_.port_) owner_.port_->reset_p2();
+        if (auto port = owner_.port_snapshot()) port->reset_p2();
       }
     }
 
     void on_ended(
         const libchiaking::play::Outcome&) override {
       owner_.phase_.store(SessionState::ended);
-      if (owner_.port_) owner_.port_->reset_p2();
+      if (auto port = owner_.port_snapshot()) port->reset_p2();
 
       // Never destroy Session here. This is its own thread.
     }
@@ -53,16 +54,16 @@ class SessionOwner {
         libchiaking::controllers::SeatLight) override {
       if (seat.index() != 1) return;
       ++owner_.joined_events_;
-      if (owner_.port_) {
-        owner_.port_->on_seat_joined(1);
+      if (auto port = owner_.port_snapshot()) {
+        port->on_seat_joined(1);
       }
     }
 
     void on_seat_left(Seat seat) override {
       if (seat.index() != 1) return;
       ++owner_.left_events_;
-      if (owner_.port_) {
-        owner_.port_->on_seat_left(1);
+      if (auto port = owner_.port_snapshot()) {
+        port->on_seat_left(1);
       }
     }
 
@@ -72,8 +73,8 @@ class SessionOwner {
       if (!seat || seat->index() != 1) return;
 
       ++owner_.refused_events_;
-      if (owner_.port_) {
-        owner_.port_->on_seat_refused(1);
+      if (auto port = owner_.port_snapshot()) {
+        port->on_seat_refused(1);
       }
     }
 
@@ -101,16 +102,26 @@ class SessionOwner {
    * Play::start_on_console() must receive events() as
    * its SessionEvents argument.
    */
-  bool adopt(std::shared_ptr<Session> session) {
-    if (!session || session_) return false;
+  auto port_snapshot() const -> std::shared_ptr<SeatPort> {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return port_;
+  }
 
-    port_ = std::make_unique<SeatPort>(session);
+  bool adopt(std::shared_ptr<Session> session) {
+    if (!session) return false;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (session_) return false;
+
+    auto port = std::make_shared<SeatPort>(session);
+    phase_.store(session->state());
+    port_ = std::move(port);
     session_ = std::move(session);
-    phase_.store(session_->state());
     return true;
   }
 
   bool attached() const noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
     return static_cast<bool>(session_);
   }
 
@@ -119,23 +130,25 @@ class SessionOwner {
   }
 
   bool request_p2() {
-    return phase() == SessionState::playing &&
-           port_ && port_->request_p2();
+    if (phase() != SessionState::playing) return false;
+    auto port = port_snapshot();
+    return port && port->request_p2();
   }
 
   bool remove_p2() {
-    return port_ && port_->remove_p2();
+    auto port = port_snapshot();
+    return port && port->remove_p2();
   }
 
   bool send(unsigned seat, const NativeState& input) {
-    if (phase() != SessionState::playing || !port_)
-      return false;
-
-    return port_->send(seat, input);
+    if (phase() != SessionState::playing) return false;
+    auto port = port_snapshot();
+    return port && port->send(seat, input);
   }
 
   bool p2_joined() const noexcept {
-    return port_ && port_->p2_joined();
+    auto port = port_snapshot();
+    return port && port->p2_joined();
   }
 
   unsigned joined_events() const noexcept {
@@ -150,28 +163,38 @@ class SessionOwner {
     return refused_events_.load();
   }
 
-  /*
-   * Blocking shutdown on the caller's control thread.
-   * Never invoke from SessionEvents callbacks.
-   */
+  // The caller must serialize shutdown with start/adopt.
+  // Never run shutdown from a session callback.
   void shutdown() {
-    if (!session_) return;
+    std::shared_ptr<Session> session;
+
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      session = session_;
+    }
+
+    if (!session) return;
 
     static_cast<void>(
-        session_->leave(libchiaking::play::Leave::disconnect));
+        session->leave(libchiaking::play::Leave::disconnect));
 
-    static_cast<void>(session_->wait_until_ended());
+    // Do not hold the mutex while waiting for callbacks.
+    static_cast<void>(session->wait_until_ended());
 
-    port_.reset();
-    session_.reset();
-    phase_.store(SessionState::ended);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      port_.reset();
+      session_.reset();
+      phase_.store(SessionState::ended);
+    }
   }
 
  private:
   // Declare event receiver first so it is destroyed last.
   Events events_;
+  mutable std::mutex mutex_;
   std::shared_ptr<Session> session_;
-  std::unique_ptr<SeatPort> port_;
+  std::shared_ptr<SeatPort> port_;
 
   std::atomic<SessionState> phase_{
       SessionState::connecting
