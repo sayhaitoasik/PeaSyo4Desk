@@ -1,6 +1,7 @@
 #include "native/coop-session/session_owner.hpp"
 
 #include <iostream>
+#include <thread>
 #include <stdexcept>
 
 using namespace peasyo_coop;
@@ -77,6 +78,66 @@ int main() {
           "P2 sent during reconnect");
 
   owner.shutdown();
+
+
+  // V11.14: Exercise callback/control-thread concurrency.
+  // This deliberately has no live native session.
+  {
+    SessionOwner stress;
+    constexpr int iterations = 5000;
+    const auto seat = *controllers::SeatNumber::create(1);
+
+    std::thread state_thread([&] {
+      for (int i = 0; i < iterations; ++i) {
+        stress.events().on_state(
+            play::SessionState::connecting);
+        stress.events().on_state(
+            play::SessionState::playing);
+      }
+    });
+
+    std::thread seat_thread([&] {
+      for (int i = 0; i < iterations; ++i) {
+        stress.events().on_seat_joined(
+            seat, controllers::SeatLight{});
+        stress.events().on_seat_left(seat);
+      }
+    });
+
+    std::thread control_thread([&] {
+      NativeState input{};
+      for (int i = 0; i < iterations; ++i) {
+        stress.request_p2();
+        stress.remove_p2();
+        stress.send(0, input);
+        stress.send(1, input);
+        stress.p2_joined();
+      }
+    });
+
+    std::thread shutdown_thread([&] {
+      for (int i = 0; i < iterations; ++i)
+        stress.shutdown();
+    });
+
+    state_thread.join();
+    seat_thread.join();
+    control_thread.join();
+    shutdown_thread.join();
+
+    require(!stress.attached(),
+            "Stress test unexpectedly attached a session");
+    require(stress.joined_events() == iterations,
+            "Stress test lost joined events");
+    require(stress.left_events() == iterations,
+            "Stress test lost left events");
+
+    std::cout << "V11_CALLBACK_STRESS_PASS\\n";
+    std::cout << "CONCURRENT_THREADS=4\\n";
+    std::cout << "ITERATIONS_PER_THREAD="
+              << iterations << "\\n";
+    std::cout << "LIVE_CONNECTION=NOT_ATTEMPTED\\n";
+  }
 
   std::cout << "V11_SESSION_OWNER_PASS\n";
   std::cout << "JOIN_EVENTS="
