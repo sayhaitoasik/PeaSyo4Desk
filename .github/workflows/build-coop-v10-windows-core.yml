@@ -252,6 +252,7 @@ jobs:
             "-G", "Visual Studio 17 2022",
             "-A", "x64",
             "-DBUILD_TESTING=ON",
+            "-DCMAKE_CXX_FLAGS=/DNOMINMAX",
             "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake",
             "-DVCPKG_TARGET_TRIPLET=x64-windows",
             "-DLIBCHIAKING_UNITY_BUILD=OFF",
