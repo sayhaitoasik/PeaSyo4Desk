@@ -21,6 +21,7 @@ on:
       - native/coop-session/registration_import.hpp
       - scripts/coop-v11-registration-import-smoke.cpp
       - scripts/coop-v11-native-real-import.cpp
+      - scripts/coop-v11-local-native-bridge.js
 
 permissions:
   contents: read
@@ -656,6 +657,31 @@ jobs:
 
           Write-Host "V11_NATIVE_REGISTRATION_VALIDATED"
 
+      - name: V11.13 synthetic binary stdin bridge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = Get-ChildItem "chiaki-core/build-v10" `
+            -Recurse -Filter "v11_native_registration.exe" |
+            Select-Object -First 1
+
+          if (!$exe) { throw "Native registration executable missing" }
+
+          node scripts/coop-v11-local-native-bridge.js `
+            --synthetic $exe.FullName 2>&1 |
+            Tee-Object -FilePath native-bridge-v11.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "V11.13 synthetic bridge failed"
+          }
+
+          if (!(Select-String -Path native-bridge-v11.log `
+              -SimpleMatch "V11_LOCAL_NATIVE_BRIDGE_PASS" -Quiet)) {
+            throw "V11.13 success marker missing"
+          }
+
+          Write-Host "V11_NATIVE_STDIN_BRIDGE_VALIDATED"
+
       - name: Verify Windows library
         shell: pwsh
         run: |
@@ -677,6 +703,45 @@ jobs:
             Out-String |
             Tee-Object -FilePath library-v10.txt
 
+      - name: Package V11.13 Windows executable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = Get-ChildItem "chiaki-core/build-v10" `
+            -Recurse -Filter "v11_native_registration.exe" |
+            Select-Object -First 1
+          if (!$exe) { throw "Cannot package missing executable" }
+
+          $out = "V11.13-Windows-Registration"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item $exe.FullName -Destination $out -Force
+
+          # Include release runtime DLLs from the installed vcpkg triplet.
+          $paths = @(
+            "chiaki-core/build-v10/vcpkg_installed/x64-windows/bin",
+            "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin",
+            (Join-Path $exe.DirectoryName ".")
+          )
+
+          foreach ($dir in $paths) {
+            if (!(Test-Path $dir)) { continue }
+            Get-ChildItem $dir -Filter "*.dll" -File `
+              -ErrorAction SilentlyContinue | ForEach-Object {
+                Copy-Item $_.FullName -Destination $out -Force
+              }
+          }
+
+          Write-Host "V11_WINDOWS_NATIVE_PACKAGE_READY"
+
+      - name: Upload V11.13 Windows native reader
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V11.13-Windows-Registration
+          path: V11.13-Windows-Registration/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload Windows feasibility diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -697,6 +762,7 @@ jobs:
             runtime-open-v11.log
             registration-v11.log
             native-registration-v11.log
+            native-bridge-v11.log
             dependencies-v11.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore
