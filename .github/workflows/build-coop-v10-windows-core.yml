@@ -15,6 +15,8 @@ on:
       - scripts/coop-v11-home-start-smoke.cpp
       - native/coop-session/media_bridge.hpp
       - scripts/coop-v11-media-bridge-smoke.cpp
+      - native/coop-session/runtime_stores.hpp
+      - scripts/coop-v11-runtime-smoke.cpp
 
 permissions:
   contents: read
@@ -182,6 +184,15 @@ jobs:
             "${CMAKE_CURRENT_SOURCE_DIR}/..")
           target_link_libraries(v11_media_bridge_smoke PRIVATE libchiaking)
           target_compile_features(v11_media_bridge_smoke PRIVATE cxx_std_23)
+
+          # V11.6 native runtime storage and provider probe
+          add_executable(v11_runtime_smoke
+            "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/coop-v11-runtime-smoke.cpp")
+          target_include_directories(v11_runtime_smoke PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/..")
+          target_link_libraries(v11_runtime_smoke PRIVATE libchiaking)
+          target_compile_features(v11_runtime_smoke PRIVATE cxx_std_23)
           '@
 
           Add-Content -Path $cmakeFile -Value $addition
@@ -230,7 +241,7 @@ jobs:
 
           cmake --build chiaki-core/build-v10 `
             --config Release `
-            --target v10_native_smoke v11_native_seat_smoke v11_session_owner_smoke v11_home_start_smoke v11_media_bridge_smoke core_play_adapters_session_gtests `
+            --target v10_native_smoke v11_native_seat_smoke v11_session_owner_smoke v11_home_start_smoke v11_media_bridge_smoke v11_runtime_smoke core_play_adapters_session_gtests `
             --parallel 2 `
             2>&1 | Tee-Object -FilePath build-v10.log
 
@@ -468,6 +479,35 @@ jobs:
 
           Write-Host "V11_MEDIA_BRIDGE_VALIDATED"
 
+      - name: Execute V11.6 native runtime probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = @(
+            Get-ChildItem "chiaki-core/build-v10" `
+              -Recurse -Filter "v11_runtime_smoke.exe" `
+              -ErrorAction SilentlyContinue
+          ) | Select-Object -First 1
+
+          if (!$exe) {
+            throw "V11.6 runtime executable missing"
+          }
+
+          & $exe.FullName 2>&1 |
+            Tee-Object -FilePath runtime-v11.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "V11.6 runtime probe failed"
+          }
+
+          if (!(Select-String -Path runtime-v11.log `
+              -SimpleMatch "V11_RUNTIME_PROBE_PASS" -Quiet)) {
+            throw "V11.6 success marker missing"
+          }
+
+          Write-Host "V11_RUNTIME_PROBE_VALIDATED"
+
       - name: Verify Windows library
         shell: pwsh
         run: |
@@ -505,6 +545,7 @@ jobs:
             owner-v11.log
             home-v11.log
             media-v11.log
+            runtime-v11.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore
           retention-days: 14
