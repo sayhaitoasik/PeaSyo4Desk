@@ -778,6 +778,70 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Package V11.15 Windows live-session probe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $exe = Get-ChildItem "chiaki-core/build-v10" `
+            -Recurse -Filter "v11_live_session_probe.exe" |
+            Select-Object -First 1
+
+          if (!$exe) {
+            throw "Live-session probe executable missing"
+          }
+
+          $out = "V11.15-Windows-Live-Probe"
+
+          New-Item -ItemType Directory -Force `
+            -Path $out | Out-Null
+
+          Copy-Item $exe.FullName `
+            -Destination $out -Force
+
+          $paths = @(
+            "chiaki-core/build-v10/vcpkg_installed/x64-windows/bin",
+            "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin",
+            $exe.DirectoryName
+          )
+
+          foreach ($dir in $paths) {
+            if (!(Test-Path $dir)) { continue }
+
+            Get-ChildItem $dir -Filter "*.dll" -File `
+              -ErrorAction SilentlyContinue |
+              ForEach-Object {
+                Copy-Item $_.FullName `
+                  -Destination $out -Force
+              }
+          }
+
+          $probe = Join-Path $out "v11_live_session_probe.exe"
+
+          & $probe --self-test 2>&1 |
+            Tee-Object -FilePath packaged-live-probe.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Packaged live probe self-test failed"
+          }
+
+          if (!(Select-String `
+              -Path packaged-live-probe.log `
+              -SimpleMatch "V11_LIVE_PROBE_SELF_TEST_PASS" `
+              -Quiet)) {
+            throw "Packaged probe success marker missing"
+          }
+
+          Write-Host "V11_WINDOWS_LIVE_PROBE_PACKAGE_READY"
+
+      - name: Upload V11.15 Windows live-session probe
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V11.15-Windows-Live-Probe
+          path: V11.15-Windows-Live-Probe/
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload Windows feasibility diagnostics
         if: always()
         uses: actions/upload-artifact@v4
