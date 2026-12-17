@@ -1,0 +1,26 @@
+name: Co-op V11.9 - Local Registration Format Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ps4-local-coop
+    paths:
+      - scripts/coop-v11-local-registration.py
+      - .github/workflows/build-coop-v11-local-registration.yml
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-registration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Verify synthetic registration formats
+        run: |
+          python3 scripts/coop-v11-local-registration.py --self-test
