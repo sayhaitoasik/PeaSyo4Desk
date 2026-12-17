@@ -1,0 +1,95 @@
+#include "native/coop-session/media_bridge.hpp"
+
+#include <cstddef>
+#include <iostream>
+#include <stdexcept>
+
+using namespace peasyo_coop;
+using namespace libchiaking;
+
+static void require(bool ok, const char* message) {
+  if (!ok) throw std::runtime_error(message);
+}
+
+int main() {
+  MediaBridge bridge(4, 1024);
+
+  media::StreamDescription description{};
+  description.picture = media::GrantedPicture{};
+
+  bridge.on_stream_description(description);
+
+  media::AudioUnit audio{};
+  audio.kind = media::AudioUnit::Kind::samples;
+  audio.bytes = {
+    std::byte{1}, std::byte{2}, std::byte{3}
+  };
+
+  auto result = bridge.on_audio(audio);
+
+  require(
+      result.verdict == media::AudioVerdict::accepted,
+      "Audio rejected");
+
+  bridge.on_video_gap();
+
+  auto packets = bridge.drain();
+
+  require(packets.size() == 3,
+          "Incorrect packet count");
+
+  require(
+      packets[0].kind == MediaKind::description,
+      "Description missing");
+
+  require(packets[0].description.has_value(),
+          "Description data missing");
+
+  require(
+      packets[1].kind == MediaKind::audio,
+      "Audio packet missing");
+
+  require(
+      packets[1].bytes.size() == 3,
+      "Audio bytes missing");
+
+  require(
+      packets[1].bytes[0] == std::byte{1},
+      "Audio data corrupted");
+
+  require(
+      packets[2].kind == MediaKind::video_gap,
+      "Video gap missing");
+
+  require(bridge.drain().empty(),
+          "Drain did not clear queue");
+
+  // Test backpressure with one-packet capacity.
+  MediaBridge limited(1, 16);
+
+  require(
+      limited.on_audio(audio).verdict ==
+          media::AudioVerdict::accepted,
+      "First packet rejected");
+
+  require(
+      limited.on_audio(audio).verdict ==
+          media::AudioVerdict::failed,
+      "Queue capacity not enforced");
+
+  require(limited.audio_drops() == 1,
+          "Drop counter incorrect");
+
+  // Confirm decoder identity is accessible.
+  require(!bridge.decoder_name().empty(),
+          "Decoder name missing");
+
+  std::cout << "V11_MEDIA_BRIDGE_PASS\n";
+  std::cout << "PACKETS=3\n";
+  std::cout << "AUDIO_BYTES=3\n";
+  std::cout << "QUEUE_BACKPRESSURE=PASS\n";
+  std::cout << "NATIVE_MEDIA_API=COMPILED\n";
+  std::cout << "WEBCODEC_CONNECTION=NOT_IMPLEMENTED\n";
+
+  return 0;
+}
