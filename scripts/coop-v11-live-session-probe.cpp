@@ -4,6 +4,7 @@
 #include "native/coop-session/media_bridge.hpp"
 
 #include "coop-v12-options.hpp"
+#include "coop-v13-seats.hpp"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -303,7 +304,9 @@ static int live_probe(const Record& bytes, const std::string& host,
 
   std::cout << "V11_LIVE_PROBE_START\n" << std::flush;
   std::cout << "POWER_POLICY=DISCONNECT_ONLY\n" << std::flush;
-  const bool p2 = opt.mode == "p2";
+  const bool multi = opt.mode == "dual" || opt.mode == "cycle";
+  coop13::Trial trial(opt.mode == "cycle");
+  const bool p2 = multi || opt.mode == "p2";
   bool attempted = false, accepted = false, joined = false;
   std::cout << (p2 ? "P2_JOIN=ENABLED\n" : "P2_JOIN=DISABLED\n") << std::flush;
 
@@ -351,7 +354,12 @@ static int live_probe(const Record& bytes, const std::string& host,
     }
 
     if (state == play::SessionState::playing) {
-      if (!attempted && (p2 || opt.mode == "p1")) {
+      if (multi) {
+        attempted = true;
+        trial.tick(owner, std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - playing_at).count(), NativeState{});
+        accepted = trial.requests > 0;
+      } else if (!attempted && (p2 || opt.mode == "p1")) {
         attempted = true;
         accepted = p2 ? owner.request_p2() : owner.send(0, NativeState{});
       }
@@ -381,6 +389,10 @@ static int live_probe(const Record& bytes, const std::string& host,
 
   if (opt.mode == "p1")
     std::cout << "P1_NEUTRAL_ACCEPTED=" << (accepted ? "YES" : "NO") << '\n';
+  if (multi) {
+    trial.report();
+    std::cout << "P2_LEFT_EVENTS=" << owner.left_events() << '\n';
+  }
   if (p2) {
     std::cout << "P2_REQUEST_ACCEPTED=" << (accepted ? "YES" : "NO") << '\n';
     std::cout << "P2_JOIN_CONFIRMED=" << (joined ? "YES" : "NO") << '\n';
@@ -420,6 +432,9 @@ static int live_probe(const Record& bytes, const std::string& host,
             << media.video_drops() << '\n';
   std::cout << "BRIDGE_AUDIO_DROPS="
             << media.audio_drops() << '\n';
+  std::cout << "VIDEO_LOCK_MISSES=" << media.video_lock_misses() << '\n';
+  std::cout << "VIDEO_PACKET_LIMIT=" << media.video_packet_limit() << '\n';
+  std::cout << "VIDEO_BYTE_LIMIT=" << media.video_byte_limit() << '\n';
   std::cout << "AUDIO_LOCK_MISSES=" << media.audio_lock_misses() << '\n';
   std::cout << "AUDIO_PACKET_LIMIT=" << media.audio_packet_limit() << '\n';
   std::cout << "AUDIO_BYTE_LIMIT=" << media.audio_byte_limit() << '\n';
@@ -436,6 +451,7 @@ static int live_probe(const Record& bytes, const std::string& host,
   if (observation_ms < opt.seconds * 1000LL) return 8;
   if (opt.mode == "media" && !stats.payloads_received()) return 5;
   if (opt.mode == "p1" && !accepted) return 6;
+  if (multi && (!trial.passed() || owner.refused_events() || !stats.payloads_received())) return 9;
   if (p2 && (!accepted || !joined)) return 7;
   return 0;
 }
@@ -447,12 +463,12 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--self-test") {
       bytes = synthetic_record();
       const bool valid =
-          verify(bytes) && media_stats_self_test() && coop12::test();
+          verify(bytes) && media_stats_self_test() && coop12::test() && coop13::test();
       bytes.fill(0);
 
       if (!valid) return 1;
 
-      std::cout << "V12_HOST_SELF_TEST_PASS\n";
+      std::cout << "V13_HOST_SELF_TEST_PASS\n";
       std::cout << "V11_MEDIA_STATS_SELF_TEST_PASS\n";
       std::cout << "V11_LIVE_PROBE_SELF_TEST_PASS\n";
       std::cout << "LIVE_CONNECTION=NOT_ATTEMPTED\n";

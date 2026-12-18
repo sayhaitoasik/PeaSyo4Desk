@@ -95,6 +95,11 @@ int main() {
           "Draining did not restore byte capacity");
   std::cout << "V12_AUDIO_DROP_TEST_PASS\n";
 
+  limited.on_video_gap();
+  require(limited.video_drops() == 1 && limited.video_packet_limit() == 1 &&
+          limited.video_lock_misses() == 0 && limited.video_byte_limit() == 0,
+          "Incorrect video drop accounting");
+
   // Confirm decoder identity is accessible.
   require(!bridge.decoder_name().empty(),
           "Decoder name missing");

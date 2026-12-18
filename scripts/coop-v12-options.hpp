@@ -17,12 +17,14 @@ inline int number(std::string_view s, int low, int high) {
 inline Options parse(std::string_view mode, std::string_view duration,
                      std::string_view height, std::string_view fps,
                      std::string_view kbps) {
-  if (mode!="connection" && mode!="media" && mode!="p1" && mode!="p2")
+  if (mode!="connection" && mode!="media" && mode!="p1" && mode!="p2" && mode!="dual" && mode!="cycle")
     throw std::invalid_argument("mode");
   Options o{mode,number(duration,2,60),number(height,720,1080),
             number(fps,30,60),number(kbps,1000,30000)};
   if ((o.height!=720 && o.height!=1080) || (o.fps!=30 && o.fps!=60))
     throw std::invalid_argument("profile");
+  if ((mode=="dual" && o.seconds<10) || (mode=="cycle" && o.seconds<20))
+    throw std::invalid_argument("duration");
   return o;
 }
 inline bool test() {

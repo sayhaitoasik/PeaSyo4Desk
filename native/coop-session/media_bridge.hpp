@@ -78,8 +78,11 @@ class MediaBridge final : public libchiaking::media::MediaSink {
       -> libchiaking::media::VideoResult override {
     const auto frame = unit.frame();
 
-    if (frame.size() > max_bytes_)
+    if (frame.size() > max_bytes_) {
+      ++video_drops_;
+      ++video_byte_limit_;
       return {libchiaking::media::VideoVerdict::dropped};
+    }
 
     MediaPacket packet;
     packet.kind = MediaKind::video;
@@ -100,8 +103,11 @@ class MediaBridge final : public libchiaking::media::MediaSink {
 
     const auto size = bytes.size() + header.size();
 
-    if (size > max_bytes_)
+    if (size > max_bytes_) {
+      ++video_drops_;
+      ++video_byte_limit_;
       return {libchiaking::media::VideoVerdict::dropped};
+    }
 
     packet.bytes.assign(bytes.begin(), bytes.end());
     packet.profile_header.assign(
@@ -187,8 +193,11 @@ class MediaBridge final : public libchiaking::media::MediaSink {
   }
 
   std::uint64_t audio_lock_misses() const { return audio_lock_misses_.load(); }
+  std::uint64_t video_lock_misses() const { return video_lock_misses_.load(); }
   std::uint64_t audio_packet_limit() const { return audio_packet_limit_.load(); }
+  std::uint64_t video_packet_limit() const { return video_packet_limit_.load(); }
   std::uint64_t audio_byte_limit() const { return audio_byte_limit_.load(); }
+  std::uint64_t video_byte_limit() const { return video_byte_limit_.load(); }
 
   std::uint64_t description_drops() const {
     return description_drops_.load();
@@ -205,17 +214,21 @@ class MediaBridge final : public libchiaking::media::MediaSink {
         mutex_, std::try_to_lock);
 
     // Record the first failed condition only. A try_lock miss can be spurious.
+    const bool video = packet.kind == MediaKind::video || packet.kind == MediaKind::video_gap;
     const bool audio = packet.kind == MediaKind::audio;
     if (!lock.owns_lock()) {
       if (audio) ++audio_lock_misses_;
+      if (video) ++video_lock_misses_;
       return false;
     }
     if (packets_.size() >= max_packets_) {
       if (audio) ++audio_packet_limit_;
+      if (video) ++video_packet_limit_;
       return false;
     }
     if (size > max_bytes_ || queued_bytes_ > max_bytes_ - size) {
       if (audio) ++audio_byte_limit_;
+      if (video) ++video_byte_limit_;
       return false;
     }
 
@@ -236,8 +249,11 @@ class MediaBridge final : public libchiaking::media::MediaSink {
   std::atomic<std::uint64_t> video_drops_{0};
   std::atomic<std::uint64_t> audio_drops_{0};
   std::atomic<std::uint64_t> audio_lock_misses_{0};
+  std::atomic<std::uint64_t> video_lock_misses_{0};
   std::atomic<std::uint64_t> audio_packet_limit_{0};
+  std::atomic<std::uint64_t> video_packet_limit_{0};
   std::atomic<std::uint64_t> audio_byte_limit_{0};
+  std::atomic<std::uint64_t> video_byte_limit_{0};
   std::atomic<std::uint64_t> description_drops_{0};
   std::atomic<std::uint64_t> feedback_received_{0};
 };

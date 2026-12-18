@@ -23,6 +23,7 @@ on:
       - scripts/coop-v11-native-real-import.cpp
       - scripts/coop-v11-live-session-probe.cpp
       - scripts/coop-v12-options.hpp
+      - scripts/coop-v13-seats.hpp
       - scripts/coop-v11-local-native-bridge.js
 
 permissions:
@@ -857,15 +858,15 @@ jobs:
             throw "Packaged probe success marker missing"
           }
 
-          if (!(Select-String -Path packaged-live-probe.log -SimpleMatch "V12_HOST_SELF_TEST_PASS" -Quiet)) {
+          if (!(Select-String -Path packaged-live-probe.log -SimpleMatch "V13_HOST_SELF_TEST_PASS" -Quiet)) {
             throw "Wrong test host version"
           }
           Write-Host "V11_WINDOWS_LIVE_PROBE_PACKAGE_READY"
 
-      - name: Upload V12 Windows test host
+      - name: Upload V13 Windows test host
         uses: actions/upload-artifact@v4
         with:
-          name: Coop-V12-Windows-Test-Host
+          name: Coop-V13-Windows-Test-Host
           path: V11.15-Windows-Live-Probe/
           if-no-files-found: error
           retention-days: 14
