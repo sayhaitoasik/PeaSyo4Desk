@@ -7,9 +7,9 @@ import tempfile
 import zipfile
 
 home = Path('/mnt/c/Users/Asik-Surface')
-names = {'13':'Coop-V13-Windows-Test-Host','11.18':'Coop-V11.15-Windows-Live-Probe', '12':'Coop-V12-Windows-Test-Host'}
+names = {'14':'Coop-V14-Windows-Test-Host','13':'Coop-V13-Windows-Test-Host','11.18':'Coop-V11.15-Windows-Live-Probe', '12':'Coop-V12-Windows-Test-Host'}
 if len(sys.argv) not in (2,3) or sys.argv[1] not in names:
-    raise SystemExit('Usage: python3 scripts/coop-v12-install.py 11.18|12|13 [zip_path]')
+    raise SystemExit('Usage: python3 scripts/coop-v12-install.py 11.18|12|13|14 [zip_path]')
 version = sys.argv[1]
 folder = home/'Documents'/'PeaSyo-Coop-Test'/('V'+version)
 if folder.exists():

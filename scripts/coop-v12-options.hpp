@@ -17,7 +17,7 @@ inline int number(std::string_view s, int low, int high) {
 inline Options parse(std::string_view mode, std::string_view duration,
                      std::string_view height, std::string_view fps,
                      std::string_view kbps) {
-  if (mode!="connection" && mode!="media" && mode!="p1" && mode!="p2" && mode!="dual" && mode!="cycle")
+  if (mode!="connection" && mode!="media" && mode!="p1" && mode!="p2" && mode!="dual" && mode!="cycle" && mode!="sticks")
     throw std::invalid_argument("mode");
   Options o{mode,number(duration,2,60),number(height,720,1080),
             number(fps,30,60),number(kbps,1000,30000)};
@@ -25,6 +25,7 @@ inline Options parse(std::string_view mode, std::string_view duration,
     throw std::invalid_argument("profile");
   if ((mode=="dual" && o.seconds<10) || (mode=="cycle" && o.seconds<20))
     throw std::invalid_argument("duration");
+  if(mode=="sticks" && o.seconds<20) throw std::invalid_argument("sticks duration");
   return o;
 }
 inline bool test() {

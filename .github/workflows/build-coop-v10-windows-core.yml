@@ -24,6 +24,7 @@ on:
       - scripts/coop-v11-live-session-probe.cpp
       - scripts/coop-v12-options.hpp
       - scripts/coop-v13-seats.hpp
+      - scripts/coop-v14-pads.hpp
       - scripts/coop-v11-local-native-bridge.js
 
 permissions:
@@ -242,6 +243,13 @@ jobs:
           target_link_libraries(v11_live_session_probe PRIVATE
             libchiaking_chiaki_ng)
           target_compile_features(v11_live_session_probe PRIVATE cxx_std_23)
+          set(pad_sdk "${CMAKE_CURRENT_SOURCE_DIR}/../pad-sdk/SDL2-2.32.10")
+          target_include_directories(v11_live_session_probe PRIVATE "${pad_sdk}/include")
+          target_link_libraries(v11_live_session_probe PRIVATE "${pad_sdk}/lib/x64/SDL2.lib")
+          add_custom_command(TARGET v11_live_session_probe POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+              "${pad_sdk}/lib/x64/SDL2.dll" "$<TARGET_FILE_DIR:v11_live_session_probe>"
+            VERBATIM)
 
           '@
 
@@ -256,6 +264,17 @@ jobs:
           if errorlevel 1 exit /b 1
           cl
           if errorlevel 1 exit /b 1
+
+      - name: Verify SDL2 controller SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest 'https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-VC.zip' -OutFile pad-sdk.zip
+          if ((Get-FileHash pad-sdk.zip).Hash -ne 'af347939395a58b365846aaea27391e69f9ec9d4dd650d6ac40802159b418a6e') { throw 'SDL checksum mismatch' }
+          Expand-Archive pad-sdk.zip -DestinationPath pad-sdk
+          foreach ($file in 'include/SDL.h','lib/x64/SDL2.lib','lib/x64/SDL2.dll') {
+            if (!(Test-Path "pad-sdk/SDL2-2.32.10/$file")) { throw "Missing $file" }
+          }
 
       - name: Verify offline launcher
         shell: pwsh
@@ -842,6 +861,7 @@ jobs:
               }
           }
 
+          if (!(Test-Path "$out/SDL2.dll")) { throw 'SDL2 runtime missing' }
           $probe = Join-Path $out "v11_live_session_probe.exe"
 
           & $probe --self-test 2>&1 |
@@ -858,15 +878,15 @@ jobs:
             throw "Packaged probe success marker missing"
           }
 
-          if (!(Select-String -Path packaged-live-probe.log -SimpleMatch "V13_HOST_SELF_TEST_PASS" -Quiet)) {
+          if (!(Select-String -Path packaged-live-probe.log -SimpleMatch "V14_HOST_SELF_TEST_PASS" -Quiet)) {
             throw "Wrong test host version"
           }
           Write-Host "V11_WINDOWS_LIVE_PROBE_PACKAGE_READY"
 
-      - name: Upload V13 Windows test host
+      - name: Upload V14 Windows test host
         uses: actions/upload-artifact@v4
         with:
-          name: Coop-V13-Windows-Test-Host
+          name: Coop-V14-Windows-Test-Host
           path: V11.15-Windows-Live-Probe/
           if-no-files-found: error
           retention-days: 14

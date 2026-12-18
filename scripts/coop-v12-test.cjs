@@ -16,3 +16,11 @@ const markers=['V13_HOST_SELF_TEST_PASS','P2_JOIN_ROUNDS=2','P2_LEFT_EVENTS=0',
   'P2_NEUTRAL_SENDS=2','VIDEO_BYTE_LIMIT=0','SEAT_TRIAL_COMPLETE=YES'];
 assert.deepEqual(host.filtered([...markers,'P2_LEFT_EVENTS=private'].join('\n')),markers);
 console.log('V13_LAUNCHER_TEST_PASS');
+assert.equal(host.options(['14','pads']).mode,'pads');
+assert.equal(host.options(['14','sticks','localhost','30']).mode,'sticks');
+for(const args of [['13','sticks','localhost','30'],['13','pads'],['14','pads','localhost'],
+  ['14','sticks','localhost','19'],['14','sticks']]) assert.throws(()=>host.options(args));
+const padLines=['PAD_STEP=P1_CROSS_P2_CIRCLE','V14_HOST_SELF_TEST_PASS','OPPOSITE_MASK=3',
+  'FINAL_NEUTRALS=2','V14_LOCAL_PADS_PASS','P1_AXIS_SENDS=13','P2_AXIS_SENDS=4'];
+assert.deepEqual(host.filtered([...padLines,'PAD_STEP=secret','FINAL_NEUTRALS=2 extra'].join('\n')),padLines);
+console.log('V14_LAUNCHER_TEST_PASS');

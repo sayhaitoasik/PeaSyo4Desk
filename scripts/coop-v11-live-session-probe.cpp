@@ -5,6 +5,7 @@
 
 #include "coop-v12-options.hpp"
 #include "coop-v13-seats.hpp"
+#include "coop-v14-pads.hpp"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -260,6 +261,10 @@ static int live_probe(const Record& bytes, const std::string& host,
                       const coop12::Options& opt) {
   using namespace std::chrono_literals;
 
+  const bool sticks=opt.mode=="sticks";
+  coop14::Pair pair;
+  coop14::Route route;
+  if(sticks && !pair.assign()) { coop14::line("PAD_STEP=FAILED"); return 10; }
   RuntimeStores stores;
   auto input = unpack(bytes);
   input.console_host = host;
@@ -306,7 +311,7 @@ static int live_probe(const Record& bytes, const std::string& host,
   std::cout << "POWER_POLICY=DISCONNECT_ONLY\n" << std::flush;
   const bool multi = opt.mode == "dual" || opt.mode == "cycle";
   coop13::Trial trial(opt.mode == "cycle");
-  const bool p2 = multi || opt.mode == "p2";
+  const bool p2 = sticks || multi || opt.mode == "p2";
   bool attempted = false, accepted = false, joined = false;
   std::cout << (p2 ? "P2_JOIN=ENABLED\n" : "P2_JOIN=DISABLED\n") << std::flush;
 
@@ -364,6 +369,15 @@ static int live_probe(const Record& bytes, const std::string& host,
         accepted = p2 ? owner.request_p2() : owner.send(0, NativeState{});
       }
       if (p2 && owner.p2_joined()) joined = true;
+      if (sticks) {
+        if (!accepted || owner.refused_events() || (joined && !owner.p2_joined())) {
+          route.failed=true;
+          break;
+        }
+        if(joined) route.tick(owner,pair);
+        else if(!pair.read()) route.failed=true;
+        if(route.failed) break;
+      }
     }
 
     // No renderer is attached to this short diagnostic probe.
@@ -372,7 +386,7 @@ static int live_probe(const Record& bytes, const std::string& host,
 
     if (state == play::SessionState::ended) break;
 
-    std::this_thread::sleep_for(100ms);
+    std::this_thread::sleep_for(sticks ? 10ms : 100ms);
   }
 
   std::cout << "PLAYING_REACHED="
@@ -387,6 +401,11 @@ static int live_probe(const Record& bytes, const std::string& host,
         ).count()
       : 0;
 
+  if(sticks && joined) {
+    route.stop(owner);
+    // Allow the session to drain before remove_p2 discards pending input.
+    std::this_thread::sleep_for(100ms);
+  }
   if (opt.mode == "p1")
     std::cout << "P1_NEUTRAL_ACCEPTED=" << (accepted ? "YES" : "NO") << '\n';
   if (multi) {
@@ -448,6 +467,7 @@ static int live_probe(const Record& bytes, const std::string& host,
   std::cout << "V11_LIVE_PROBE_COMPLETE\n";
 
   if (!playing) return 2;
+  if(sticks && (!route.passed() || !stats.payloads_received() || owner.refused_events())) return 11;
   if (observation_ms < opt.seconds * 1000LL) return 8;
   if (opt.mode == "media" && !stats.payloads_received()) return 5;
   if (opt.mode == "p1" && !accepted) return 6;
@@ -460,15 +480,23 @@ int main(int argc, char** argv) {
   Record bytes{};
 
   try {
+    if (argc == 2 && std::string(argv[1]) == "--pads") {
+      coop14::Pair pair;
+      coop14::line("LIVE_CONNECTION=NOT_ATTEMPTED");
+      coop14::line("POWER_COMMANDS=NONE");
+      if(pair.local()) return 0;
+      coop14::line("PAD_STEP=FAILED");
+      return 10;
+    }
     if (argc == 2 && std::string(argv[1]) == "--self-test") {
       bytes = synthetic_record();
       const bool valid =
-          verify(bytes) && media_stats_self_test() && coop12::test() && coop13::test();
+          verify(bytes) && media_stats_self_test() && coop12::test() && coop13::test() && coop14::test();
       bytes.fill(0);
 
       if (!valid) return 1;
 
-      std::cout << "V13_HOST_SELF_TEST_PASS\n";
+      std::cout << "V14_HOST_SELF_TEST_PASS\n";
       std::cout << "V11_MEDIA_STATS_SELF_TEST_PASS\n";
       std::cout << "V11_LIVE_PROBE_SELF_TEST_PASS\n";
       std::cout << "LIVE_CONNECTION=NOT_ATTEMPTED\n";
