@@ -80,6 +80,21 @@ int main() {
   require(limited.audio_drops() == 1,
           "Drop counter incorrect");
 
+  require(limited.audio_packet_limit() == 1 &&
+          limited.audio_byte_limit() == 0 && limited.audio_lock_misses() == 0,
+          "Incorrect packet limit classification");
+  MediaBridge small(4, 5);
+  require(small.on_audio(audio).verdict == media::AudioVerdict::accepted,
+          "First audio payload did not fit");
+  require(small.on_audio(audio).verdict == media::AudioVerdict::failed &&
+          small.audio_byte_limit() == 1 && small.audio_packet_limit() == 0 &&
+          small.audio_lock_misses() == 0 && small.audio_drops() == 1,
+          "Incorrect byte limit classification");
+  require(small.drain().size() == 1 &&
+          small.on_audio(audio).verdict == media::AudioVerdict::accepted,
+          "Draining did not restore byte capacity");
+  std::cout << "V12_AUDIO_DROP_TEST_PASS\n";
+
   // Confirm decoder identity is accessible.
   require(!bridge.decoder_name().empty(),
           "Decoder name missing");

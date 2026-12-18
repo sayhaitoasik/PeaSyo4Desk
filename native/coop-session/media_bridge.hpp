@@ -186,6 +186,10 @@ class MediaBridge final : public libchiaking::media::MediaSink {
     return audio_drops_.load();
   }
 
+  std::uint64_t audio_lock_misses() const { return audio_lock_misses_.load(); }
+  std::uint64_t audio_packet_limit() const { return audio_packet_limit_.load(); }
+  std::uint64_t audio_byte_limit() const { return audio_byte_limit_.load(); }
+
   std::uint64_t description_drops() const {
     return description_drops_.load();
   }
@@ -200,14 +204,20 @@ class MediaBridge final : public libchiaking::media::MediaSink {
     std::unique_lock<std::mutex> lock(
         mutex_, std::try_to_lock);
 
-    if (!lock.owns_lock())
+    // Record the first failed condition only. A try_lock miss can be spurious.
+    const bool audio = packet.kind == MediaKind::audio;
+    if (!lock.owns_lock()) {
+      if (audio) ++audio_lock_misses_;
       return false;
-
-    if (max_packets_ == 0 ||
-        packets_.size() >= max_packets_ ||
-        size > max_bytes_ ||
-        queued_bytes_ > max_bytes_ - size)
+    }
+    if (packets_.size() >= max_packets_) {
+      if (audio) ++audio_packet_limit_;
       return false;
+    }
+    if (size > max_bytes_ || queued_bytes_ > max_bytes_ - size) {
+      if (audio) ++audio_byte_limit_;
+      return false;
+    }
 
     queued_bytes_ += size;
     packets_.push_back(std::move(packet));
@@ -225,6 +235,9 @@ class MediaBridge final : public libchiaking::media::MediaSink {
   std::atomic<std::uint64_t> audio_received_{0};
   std::atomic<std::uint64_t> video_drops_{0};
   std::atomic<std::uint64_t> audio_drops_{0};
+  std::atomic<std::uint64_t> audio_lock_misses_{0};
+  std::atomic<std::uint64_t> audio_packet_limit_{0};
+  std::atomic<std::uint64_t> audio_byte_limit_{0};
   std::atomic<std::uint64_t> description_drops_{0};
   std::atomic<std::uint64_t> feedback_received_{0};
 };
