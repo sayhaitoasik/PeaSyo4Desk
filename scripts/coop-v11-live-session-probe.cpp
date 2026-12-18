@@ -13,6 +13,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -160,6 +161,99 @@ auto synthetic_record() -> Record {
 
 }  // namespace
 
+
+struct MediaProbeStats {
+  std::uint64_t video_units{};
+  std::uint64_t video_bytes{};
+  std::uint64_t audio_units{};
+  std::uint64_t audio_bytes{};
+  std::uint64_t stream_descriptions{};
+  std::uint64_t video_gaps{};
+  std::uint64_t video_profile_headers{};
+  std::uint64_t audio_format_changes{};
+
+  void consume(const std::vector<MediaPacket>& packets) {
+    for (const auto& packet : packets) {
+      switch (packet.kind) {
+        case MediaKind::description:
+          ++stream_descriptions;
+          break;
+
+        case MediaKind::video:
+          if (packet.is_profile_header) {
+            ++video_profile_headers;
+          } else if (!packet.bytes.empty()) {
+            ++video_units;
+            video_bytes += packet.bytes.size();
+          }
+          break;
+
+        case MediaKind::video_gap:
+          ++video_gaps;
+          break;
+
+        case MediaKind::audio:
+          if (packet.audio_format_change) {
+            ++audio_format_changes;
+          } else if (!packet.voice &&
+                     !packet.bytes.empty()) {
+            ++audio_units;
+            audio_bytes += packet.bytes.size();
+          }
+          break;
+
+        case MediaKind::feedback:
+          break;
+      }
+    }
+  }
+
+  bool payloads_received() const {
+    return video_units > 0 && video_bytes > 0 &&
+           audio_units > 0 && audio_bytes > 0;
+  }
+};
+
+static bool media_stats_self_test() {
+  std::vector<MediaPacket> packets(8);
+
+  packets[0].kind = MediaKind::description;
+
+  packets[1].kind = MediaKind::video;
+  packets[1].bytes.resize(100);
+
+  packets[2].kind = MediaKind::video;
+  packets[2].is_profile_header = true;
+  packets[2].bytes.resize(20);
+
+  packets[3].kind = MediaKind::audio;
+  packets[3].bytes.resize(30);
+
+  packets[4].kind = MediaKind::audio;
+  packets[4].audio_format_change = true;
+
+  packets[5].kind = MediaKind::video_gap;
+
+  packets[6].kind = MediaKind::audio;
+  packets[6].voice = true;
+  packets[6].bytes.resize(10);
+
+  packets[7].kind = MediaKind::video;
+
+  MediaProbeStats stats;
+  stats.consume(packets);
+
+  return stats.video_units == 1 &&
+         stats.video_bytes == 100 &&
+         stats.audio_units == 1 &&
+         stats.audio_bytes == 30 &&
+         stats.stream_descriptions == 1 &&
+         stats.video_gaps == 1 &&
+         stats.video_profile_headers == 1 &&
+         stats.audio_format_changes == 1 &&
+         stats.payloads_received();
+}
+
 static int live_probe(const Record& bytes, const std::string& host) {
   using namespace std::chrono_literals;
 
@@ -192,6 +286,7 @@ static int live_probe(const Record& bytes, const std::string& host) {
 
   // Keep the sink and owner alive until session teardown is complete.
   MediaBridge media;
+  MediaProbeStats stats;
   SessionOwner owner;
 
   play::Preferences preferences;
@@ -252,13 +347,13 @@ static int live_probe(const Record& bytes, const std::string& host) {
 
     // No renderer is attached to this short diagnostic probe.
     // Drain queued encoded media to bound the queue's memory use.
-    static_cast<void>(media.drain());
+    stats.consume(media.drain());
 
     if (state == play::SessionState::ended) break;
 
     // Observe the active connection briefly, then disconnect.
     if (playing &&
-        std::chrono::steady_clock::now() - playing_at >= 2s)
+        std::chrono::steady_clock::now() - playing_at >= 10s)
       break;
 
     std::this_thread::sleep_for(100ms);
@@ -270,7 +365,47 @@ static int live_probe(const Record& bytes, const std::string& host) {
 
   // The only leave mode used by this probe is disconnect.
   // Never send rest_console or any shutdown command.
+  const auto observation_ms = playing
+      ? std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - playing_at
+        ).count()
+      : 0;
+
   owner.shutdown();
+
+  // Account for any remaining queued packets.
+  stats.consume(media.drain());
+
+  std::cout << "===== V11.18 MEDIA STATISTICS =====\n";
+  std::cout << "PLAYING_OBSERVATION_MS="
+            << observation_ms << '\n';
+  std::cout << "VIDEO_PAYLOAD_UNITS="
+            << stats.video_units << '\n';
+  std::cout << "VIDEO_PAYLOAD_BYTES="
+            << stats.video_bytes << '\n';
+  std::cout << "AUDIO_PAYLOAD_UNITS="
+            << stats.audio_units << '\n';
+  std::cout << "AUDIO_PAYLOAD_BYTES="
+            << stats.audio_bytes << '\n';
+  std::cout << "STREAM_DESCRIPTIONS="
+            << stats.stream_descriptions << '\n';
+  std::cout << "VIDEO_GAPS="
+            << stats.video_gaps << '\n';
+  std::cout << "VIDEO_PROFILE_HEADERS="
+            << stats.video_profile_headers << '\n';
+  std::cout << "AUDIO_FORMAT_CHANGES="
+            << stats.audio_format_changes << '\n';
+  std::cout << "BRIDGE_VIDEO_ACCEPTED="
+            << media.video_received() << '\n';
+  std::cout << "BRIDGE_AUDIO_ACCEPTED="
+            << media.audio_received() << '\n';
+  std::cout << "BRIDGE_VIDEO_DROPS="
+            << media.video_drops() << '\n';
+  std::cout << "BRIDGE_AUDIO_DROPS="
+            << media.audio_drops() << '\n';
+  std::cout << "MEDIA_PAYLOADS_RECEIVED="
+            << (stats.payloads_received() ? "YES" : "NO")
+            << '\n';
 
   std::cout << "SESSION_CLEANUP=COMPLETE\n";
   std::cout << "POWER_COMMANDS=NONE\n";
@@ -286,11 +421,13 @@ int main(int argc, char** argv) {
   try {
     if (argc == 2 && std::string(argv[1]) == "--self-test") {
       bytes = synthetic_record();
-      const bool valid = verify(bytes);
+      const bool valid =
+          verify(bytes) && media_stats_self_test();
       bytes.fill(0);
 
       if (!valid) return 1;
 
+      std::cout << "V11_MEDIA_STATS_SELF_TEST_PASS\n";
       std::cout << "V11_LIVE_PROBE_SELF_TEST_PASS\n";
       std::cout << "LIVE_CONNECTION=NOT_ATTEMPTED\n";
       std::cout << "POWER_COMMANDS=NONE\n";
