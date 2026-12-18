@@ -6,6 +6,7 @@
 #include "coop-v12-options.hpp"
 #include "coop-v13-seats.hpp"
 #include "coop-v14-pads.hpp"
+#include "coop-v15-pipe.hpp"
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -307,6 +308,12 @@ static int live_probe(const Record& bytes, const std::string& host,
   if (!picture) return 3;
   preferences.picture = *picture;
 
+  if(opt.mode=="app") {
+    if(HomeSessionLauncher::start(library.play(),owner,player,console,preferences,media)
+        != HomeStartResult::started) return 4;
+    return coop15::run<NativeState>(owner,media);
+  }
+
   std::cout << "V11_LIVE_PROBE_START\n" << std::flush;
   std::cout << "POWER_POLICY=DISCONNECT_ONLY\n" << std::flush;
   const bool multi = opt.mode == "dual" || opt.mode == "cycle";
@@ -480,6 +487,24 @@ int main(int argc, char** argv) {
   Record bytes{};
 
   try {
+    if(argc==2 && std::string(argv[1])=="--app-session") {
+#ifdef _WIN32
+      if(_setmode(_fileno(stdin),_O_BINARY)==-1 ||
+         _setmode(_fileno(stdout),_O_BINARY)==-1) return 1;
+#endif
+      std::array<unsigned char,20> header{};
+      coop15::read_all(header.data(),20);
+      if(std::memcmp(header.data(),"PS15",4)!=0) return 1;
+      const auto address=std::to_string(header[4])+"."+std::to_string(header[5])+"."+
+                         std::to_string(header[6])+"."+std::to_string(header[7]);
+      auto opts=coop12::parse("media","10",std::to_string(coop15::word(header,8)),
+          std::to_string(coop15::word(header,12)),std::to_string(coop15::word(header,16)));
+      opts.mode="app";
+      coop15::read_all(bytes.data(),static_cast<unsigned>(bytes.size()));
+      const int status=live_probe(bytes,address,opts);
+      bytes.fill(0);
+      return status;
+    }
     if (argc == 2 && std::string(argv[1]) == "--pads") {
       coop14::Pair pair;
       coop14::line("LIVE_CONNECTION=NOT_ATTEMPTED");
@@ -496,6 +521,13 @@ int main(int argc, char** argv) {
 
       if (!valid) return 1;
 
+      coop15::Command sample{};
+      coop15::put(sample.data()+8, 0x1234U);
+      sample[13]=203;
+      coop15::put(sample.data()+40, 0xbf400000U);
+      const auto decoded=coop15::decode<NativeState>(sample);
+      if(decoded.buttons!=0x1234U || decoded.r2!=203 || decoded.accel_y!=-0.75f) return 1;
+      std::cout << "V15_APP_HOST_SELF_TEST_PASS\n";
       std::cout << "V14_HOST_SELF_TEST_PASS\n";
       std::cout << "V11_MEDIA_STATS_SELF_TEST_PASS\n";
       std::cout << "V11_LIVE_PROBE_SELF_TEST_PASS\n";

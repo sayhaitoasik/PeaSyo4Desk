@@ -2,11 +2,15 @@ name: Build PeaSyo4Desk DS4 Gyro Test
 
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      coop:
+        type: boolean
+        default: false
   push:
     branches:
       - ds4-gyro-support
       - v7-stable-ds4-motion
-      - ps4-local-coop
     paths:
       - .github/workflows/build-ds4-gyro-app.yml
       - main/stream/gamepadDriver.ts
@@ -89,10 +93,31 @@ jobs:
       - name: Build Electron application
         run: yarn nextron build --no-pack
 
+      - name: Check co-op bundle and pack Windows directory
+        if: inputs.coop
+        shell: pwsh
+        run: |
+          node scripts/coop-v15-package.cjs --bundle
+          if ($LASTEXITCODE -ne 0) { throw "Co-op bundle validation failed" }
+          yarn electron-builder --win --x64 --dir --publish never
+          if ($LASTEXITCODE -ne 0) { throw "Windows directory build failed" }
+          node scripts/coop-v15-package.cjs --desktop
+
+      - name: Upload desktop for co-op assembly
+        if: inputs.coop
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coop-V15-Desktop-Intermediate
+          path: dist/win-unpacked/
+          if-no-files-found: error
+          retention-days: 2
+
       - name: Package portable Windows ZIP
+        if: ${{ !inputs.coop }}
         run: yarn electron-builder --win zip --publish never
 
       - name: Upload Windows gyro test build
+        if: ${{ !inputs.coop }}
         uses: actions/upload-artifact@v4
         with:
           name: PeaSyo4Desk-DS4-Gyro-Windows-Test

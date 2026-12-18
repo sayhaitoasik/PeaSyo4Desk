@@ -1,4 +1,4 @@
-name: Co-op V10 - Windows Native Core Feasibility
+name: PeaSyo4Desk V15.5 - Windows Portable Co-op
 
 on:
   workflow_dispatch:
@@ -6,6 +6,16 @@ on:
     branches:
       - ps4-local-coop
     paths:
+      - .github/workflows/build-ds4-gyro-app.yml
+      - main/stream/*.ts
+      - scripts/coop-v15-*
+      - scripts/patch-peasyo-sdl-lib.js
+      - scripts/install-ds4-gyro-native.js
+      - native/peasyo-sdl-gyro/**
+      - electron-builder.yml
+      - nextron.config.js
+      - package.json
+      - yarn.lock
       - .github/workflows/build-coop-v10-windows-core.yml
       - native/coop-session/seat_port.hpp
       - scripts/coop-v11-native-seat-smoke.cpp
@@ -31,6 +41,11 @@ permissions:
   contents: read
 
 jobs:
+  desktop:
+    uses: ./.github/workflows/build-ds4-gyro-app.yml
+    with:
+      coop: true
+
   windows-native-core:
     name: Windows x64 Native Multiplayer Core
     runs-on: windows-2022
@@ -883,10 +898,10 @@ jobs:
           }
           Write-Host "V11_WINDOWS_LIVE_PROBE_PACKAGE_READY"
 
-      - name: Upload V14 Windows test host
+      - name: Upload V15 Windows host for assembly
         uses: actions/upload-artifact@v4
         with:
-          name: Coop-V14-Windows-Test-Host
+          name: Coop-V15-Host-Intermediate
           path: V11.15-Windows-Live-Probe/
           if-no-files-found: error
           retention-days: 14
@@ -916,4 +931,34 @@ jobs:
             dependencies-v11.log
             chiaki-core/build-v10/CMakeCache.txt
           if-no-files-found: ignore
+          retention-days: 14
+
+  portable:
+    name: Verify and assemble portable Windows co-op
+    needs: [desktop, windows-native-core]
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Coop-V15-Desktop-Intermediate
+          path: dist/win-unpacked
+      - uses: actions/download-artifact@v4
+        with:
+          name: Coop-V15-Host-Intermediate
+          path: host-input
+      - name: Install companion and run offline checks
+        run: node scripts/coop-v15-package.cjs --assemble
+      - name: Upload complete portable application
+        uses: actions/upload-artifact@v4
+        with:
+          name: PeaSyo4Desk-V15.5-Windows-x64-Coop
+          path: dist/win-unpacked/
+          if-no-files-found: error
           retention-days: 14

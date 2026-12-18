@@ -1,3 +1,4 @@
+import { createCoopSession } from "./createCoopSession";
 import http from "node:http";
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -3782,8 +3783,8 @@ const buildSessionOptions = (args: StartStreamSessionArgs) => {
   };
 };
 
-const createSession = (sessionOptions: any) => {
-  streamSession = new (peasyo as any).Session(sessionOptions, {
+const createSession = async (sessionOptions: any, args: StartStreamSessionArgs) => {
+  const callbacks = {
     onEvent: (event) => {
       const sessionEvent = normalizeSessionEvent(event);
       const eventName = String(sessionEvent?.name || "unknown");
@@ -3826,6 +3827,8 @@ const createSession = (sessionOptions: any) => {
 
       if (eventName === "connected") {
         broadcastText({ type: "session_status", status: "connected" });
+        // A stock peasyo-lib session does not expose a second seat.
+        if (streamSession?.coopSeats) nodeGamepadDriver?.attachCoopSeats(streamSession.coopSeats);
         pushControllerState("connected-init");
         scheduleDeferredKeyboardEnable(sessionOptions);
       } else if (eventName === "quit") {
@@ -3867,7 +3870,10 @@ const createSession = (sessionOptions: any) => {
       }
       dispatchHapticsFrameAsRumble(frame, frameSeq);
     },
-  });
+  };
+  streamSession = (await createCoopSession(sessionOptions, args.consoleInfo,
+    !!args.autoRemote, controllerKernel, streamVideoConfig?.inputFormat, callbacks, log))
+    ?? new (peasyo as any).Session(sessionOptions, callbacks);
 };
 
 const prepareRemoteSessionIfNeeded = async (sessionOptions: any) => {
@@ -4069,7 +4075,7 @@ const startSession = async (args: StartStreamSessionArgs) => {
       throw new Error("WebCodec video transport is unavailable on this device or for the selected codec.");
     }
     const preparedSessionOptions = await prepareRemoteSessionIfNeeded(sessionOptions);
-    createSession(preparedSessionOptions);
+    await createSession(preparedSessionOptions, args);
 
     streamSession.start();
     streamSessionStarted = true;

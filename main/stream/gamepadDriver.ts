@@ -1,3 +1,4 @@
+import { automaticPlayerTwo, isSecondSeatPort } from "./automaticPlayerTwo";
 import { collectCoopLiveSnapshots, type CoopLiveSnapshot } from "./coopLiveSnapshots";
 import {
   createTriggerNormalizerState,
@@ -565,266 +566,295 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   let started = false;
   let sdl: any = null;
   // DS4_CONTROLLER_MOTION_CAPTURE_V1
-  // Diagnostic only: motion is not forwarded to the PS4 yet.
+  // Both seats use the same calibration and sampling policy.
   const motionCaptureEnabled =
     process.platform === "win32" &&
     process.env.PEASYO_DS4_GYRO_PROBE !== "0";
 
-  let motionTimer: ReturnType<typeof setInterval> | null = null;
-  let motionDeviceId: string | null = null;
-  let motionInstanceId: number | null = null;
-  let latestMotionState: MutableControllerState | null = null;
+  // Each seat owns its sensor handles, stationary bias, tap gate and timer.
+  const createMotionCapture = (seat: 0 | 1) => {
+    let generation = 0;
+    let motionTimer: ReturnType<typeof setInterval> | null = null;
+    let motionDeviceId: string | null = null;
+    let motionInstanceId: number | null = null;
+    let latestMotionState: MutableControllerState | null = null;
 
-  const stopMotionCapture = () => {
-    if (motionTimer) clearInterval(motionTimer);
-    motionTimer = null;
+    const stopMotionCapture = () => {
+      ++generation;
+      if (motionTimer) clearInterval(motionTimer);
+      motionTimer = null;
 
-    if (sdl?.controller && motionInstanceId !== null) {
-      for (const sensor of ["gyroscope", "accelerometer"]) {
-        try {
-          sdl.controller.setMotionSensorEnabled(
-            motionInstanceId, sensor, false
-          );
-        } catch {
-          // Controller may have disconnected.
-        }
-      }
-    }
-
-    motionDeviceId = null;
-    motionInstanceId = null;
-    latestMotionState = null;
-  };
-
-  const startMotionCapture = (deviceId: string, instanceId: unknown) => {
-    if (!motionCaptureEnabled || !Number.isInteger(instanceId)) return;
-    if (motionTimer || motionInstanceId !== null) return;
-
-    try {
-      if (!sdl?.controller?.hasMotionSensor) {
-        onLog?.("node-sdl motion API unavailable");
-        return;
-      }
-
-      const id = Number(instanceId);
-      const gyro = sdl.controller.hasMotionSensor(id, "gyroscope");
-      const accel = sdl.controller.hasMotionSensor(id, "accelerometer");
-
-      onLog?.(
-        `node-sdl motion support ${deviceId}: gyro=${gyro} accel=${accel}`
-      );
-
-      if (!gyro || !accel) return;
-
-      sdl.controller.setMotionSensorEnabled(id, "gyroscope", true);
-      motionDeviceId = deviceId;
-      motionInstanceId = id;
-      sdl.controller.setMotionSensorEnabled(id, "accelerometer", true);
-
-      // DS4_TAP_GATE_V4 - opt-in experimental mode.
-      const tapGateEnabled =
-        process.env.PEASYO_DS4_TAP_GATE === "1";
-      const tapThreshold = 8;
-      const tapHoldMs = 250;
-
-      let previousRawAccel:
-        { x: number; y: number; z: number } | null = null;
-      let baselineAccel:
-        { x: number; y: number; z: number } | null = null;
-      let tapActiveUntil = 0;
-      let tapTriggerCount = 0;
-
-      // V5: optional stationary gyroscope bias calibration.
-      const gyroCalibrationEnabled =
-        process.env.PEASYO_DS4_GYRO_CALIBRATE !== "0";
-
-      const calibrationTargetSamples = 90;
-      let calibrationSamples = 0;
-      let calibrationSumX = 0;
-      let calibrationSumY = 0;
-      let calibrationSumZ = 0;
-      let gyroBias: { x: number; y: number; z: number } | null = null;
-
-      onLog?.(
-        `node-sdl gyro calibration: enabled=${gyroCalibrationEnabled}`
-      );
-
-      onLog?.(
-        `node-sdl tap gate: enabled=${tapGateEnabled} ` +
-        `threshold=${tapThreshold} holdMs=${tapHoldMs}`
-      );
-
-      let lastLog = 0;
-
-      motionTimer = setInterval(() => {
-        try {
-          const g = sdl.controller.getMotionSensorData(
-            id, "gyroscope"
-          );
-          const a = sdl.controller.getMotionSensorData(
-            id, "accelerometer"
-          );
-
-          const state = deviceStates.get(deviceId);
-
-          if (state) {
-            const rawAccel = {
-              x: Number(a.x) || 0,
-              y: Number(a.y) || 0,
-              z: Number(a.z) || 0,
-            };
-
-            if (!baselineAccel) {
-              baselineAccel = { ...rawAccel };
-            }
-
-            let tapActive = false;
-
-            if (tapGateEnabled) {
-              const delta = previousRawAccel
-                ? Math.hypot(
-                    rawAccel.x - previousRawAccel.x,
-                    rawAccel.y - previousRawAccel.y,
-                    rawAccel.z - previousRawAccel.z
-                  )
-                : 0;
-
-              const now = Date.now();
-
-              if (delta >= tapThreshold) {
-                tapActiveUntil = now + tapHoldMs;
-                tapTriggerCount++;
-              }
-
-              tapActive = now < tapActiveUntil;
-            }
-
-            // Read original SDL gyro values without changing axes.
-            const rawGyro = {
-              x: Number(g.x) || 0,
-              y: Number(g.y) || 0,
-              z: Number(g.z) || 0,
-            };
-
-            if (gyroCalibrationEnabled && !gyroBias) {
-              const gyroMagnitude = Math.hypot(
-                rawGyro.x, rawGyro.y, rawGyro.z
-              );
-
-              const accelMagnitude = Math.hypot(
-                rawAccel.x, rawAccel.y, rawAccel.z
-              );
-
-              const accelChange = previousRawAccel
-                ? Math.hypot(
-                    rawAccel.x - previousRawAccel.x,
-                    rawAccel.y - previousRawAccel.y,
-                    rawAccel.z - previousRawAccel.z
-                  )
-                : Infinity;
-
-              // Accept only consecutive stationary samples.
-              const stationary =
-                gyroMagnitude < 0.05 &&
-                accelMagnitude > 8.5 &&
-                accelMagnitude < 11.0 &&
-                accelChange < 0.35;
-
-              if (stationary) {
-                calibrationSamples++;
-                calibrationSumX += rawGyro.x;
-                calibrationSumY += rawGyro.y;
-                calibrationSumZ += rawGyro.z;
-
-                if (calibrationSamples >= calibrationTargetSamples) {
-                  gyroBias = {
-                    x: calibrationSumX / calibrationSamples,
-                    y: calibrationSumY / calibrationSamples,
-                    z: calibrationSumZ / calibrationSamples,
-                  };
-
-                  onLog?.(
-                    "node-sdl gyro calibration complete: " +
-                    JSON.stringify({
-                      samples: calibrationSamples,
-                      bias: gyroBias,
-                    })
-                  );
-                }
-              } else {
-                calibrationSamples = 0;
-                calibrationSumX = 0;
-                calibrationSumY = 0;
-                calibrationSumZ = 0;
-              }
-            }
-
-            previousRawAccel = rawAccel;
-
-            // Preserve all real motion, including gentle
-            // rotations and sudden impacts.
-            const correctedGyro = gyroBias
-              ? {
-                  x: rawGyro.x - gyroBias.x,
-                  y: rawGyro.y - gyroBias.y,
-                  z: rawGyro.z - gyroBias.z,
-                }
-              : rawGyro;
-
-            state.gyroX = !tapGateEnabled || tapActive
-              ? correctedGyro.x : 0;
-            state.gyroY = !tapGateEnabled || tapActive
-              ? correctedGyro.y : 0;
-            state.gyroZ = !tapGateEnabled || tapActive
-              ? correctedGyro.z : 0;
-
-            const effectiveAccel =
-              !tapGateEnabled || tapActive
-                ? rawAccel
-                : baselineAccel;
-
-            // V6 diagnostic: compare SDL m/s^2 with g units.
-            // Disabled by default until the native contract is verified.
-            const accelInG =
-              process.env.PEASYO_DS4_ACCEL_G !== "0";
-            const accelScale = accelInG ? 1 / 9.80665 : 1;
-
-            state.accelX = effectiveAccel.x * accelScale;
-            state.accelY = effectiveAccel.y * accelScale;
-            state.accelZ = effectiveAccel.z * accelScale;
-
-            // Identity quaternion until orientation fusion is added.
-            state.orientX = 0;
-            state.orientY = 0;
-            state.orientZ = 0;
-            state.orientW = 1;
-
-            latestMotionState = cloneState(state);
-
-            // Forward new motion through whichever controller
-            // interface is currently supplying button/stick input.
-            emitActiveDeviceState();
-          }
-
-          const now = Date.now();
-          if (now - lastLog >= 1000) {
-            lastLog = now;
-            onLog?.(
-              `node-sdl motion ${deviceId}: ` +
-              JSON.stringify({ gyro: g, accel: a })
+      if (sdl?.controller && motionInstanceId !== null) {
+        for (const sensor of ["gyroscope", "accelerometer"]) {
+          try {
+            sdl.controller.setMotionSensorEnabled(
+              motionInstanceId, sensor, false
             );
+          } catch {
+            // Controller may have disconnected.
           }
-        } catch (error) {
-          onLog?.(`node-sdl motion error: ${String(error)}`);
-          stopMotionCapture();
         }
-      }, 33);
+      }
 
-      onLog?.(`node-sdl motion capture started: ${deviceId}`);
-    } catch (error) {
-      onLog?.(`node-sdl motion setup failed: ${String(error)}`);
-      stopMotionCapture();
-    }
+      motionDeviceId = null;
+      motionInstanceId = null;
+      latestMotionState = null;
+    };
+
+    const startMotionCapture = (deviceId: string, instanceId: unknown) => {
+      if (!motionCaptureEnabled || !Number.isInteger(instanceId)) return;
+      if (motionTimer || motionInstanceId !== null) return;
+
+      try {
+        if (!sdl?.controller?.hasMotionSensor) {
+          onLog?.("node-sdl motion API unavailable");
+          return;
+        }
+
+        const id = Number(instanceId);
+        const gyro = sdl.controller.hasMotionSensor(id, "gyroscope");
+        const accel = sdl.controller.hasMotionSensor(id, "accelerometer");
+
+        onLog?.(
+          `node-sdl motion support ${deviceId}: gyro=${gyro} accel=${accel}`
+        );
+
+        if (!gyro || !accel) return;
+
+        sdl.controller.setMotionSensorEnabled(id, "gyroscope", true);
+        motionDeviceId = deviceId;
+        motionInstanceId = id;
+        sdl.controller.setMotionSensorEnabled(id, "accelerometer", true);
+
+        // DS4_TAP_GATE_V4 - opt-in experimental mode.
+        const tapGateEnabled =
+          process.env.PEASYO_DS4_TAP_GATE === "1";
+        const tapThreshold = 8;
+        const tapHoldMs = 250;
+
+        let previousRawAccel:
+          { x: number; y: number; z: number } | null = null;
+        let baselineAccel:
+          { x: number; y: number; z: number } | null = null;
+        let tapActiveUntil = 0;
+        let tapTriggerCount = 0;
+
+        // V5: optional stationary gyroscope bias calibration.
+        const gyroCalibrationEnabled =
+          process.env.PEASYO_DS4_GYRO_CALIBRATE !== "0";
+
+        const calibrationTargetSamples = 90;
+        let calibrationSamples = 0;
+        let calibrationSumX = 0;
+        let calibrationSumY = 0;
+        let calibrationSumZ = 0;
+        let gyroBias: { x: number; y: number; z: number } | null = null;
+
+        onLog?.(
+          `node-sdl gyro calibration: enabled=${gyroCalibrationEnabled}`
+        );
+
+        onLog?.(
+          `node-sdl tap gate: enabled=${tapGateEnabled} ` +
+          `threshold=${tapThreshold} holdMs=${tapHoldMs}`
+        );
+
+        let lastLog = 0;
+
+        const current = ++generation;
+        motionTimer = setInterval(() => {
+          if (current !== generation) return;
+          try {
+            const g = sdl.controller.getMotionSensorData(
+              id, "gyroscope"
+            );
+            const a = sdl.controller.getMotionSensorData(
+              id, "accelerometer"
+            );
+
+            const state = deviceStates.get(deviceId);
+
+            if (state) {
+              const rawAccel = {
+                x: Number(a.x) || 0,
+                y: Number(a.y) || 0,
+                z: Number(a.z) || 0,
+              };
+
+              if (!baselineAccel) {
+                baselineAccel = { ...rawAccel };
+              }
+
+              let tapActive = false;
+
+              if (tapGateEnabled) {
+                const delta = previousRawAccel
+                  ? Math.hypot(
+                      rawAccel.x - previousRawAccel.x,
+                      rawAccel.y - previousRawAccel.y,
+                      rawAccel.z - previousRawAccel.z
+                    )
+                  : 0;
+
+                const now = Date.now();
+
+                if (delta >= tapThreshold) {
+                  tapActiveUntil = now + tapHoldMs;
+                  tapTriggerCount++;
+                }
+
+                tapActive = now < tapActiveUntil;
+              }
+
+              // Read original SDL gyro values without changing axes.
+              const rawGyro = {
+                x: Number(g.x) || 0,
+                y: Number(g.y) || 0,
+                z: Number(g.z) || 0,
+              };
+
+              if (gyroCalibrationEnabled && !gyroBias) {
+                const gyroMagnitude = Math.hypot(
+                  rawGyro.x, rawGyro.y, rawGyro.z
+                );
+
+                const accelMagnitude = Math.hypot(
+                  rawAccel.x, rawAccel.y, rawAccel.z
+                );
+
+                const accelChange = previousRawAccel
+                  ? Math.hypot(
+                      rawAccel.x - previousRawAccel.x,
+                      rawAccel.y - previousRawAccel.y,
+                      rawAccel.z - previousRawAccel.z
+                    )
+                  : Infinity;
+
+                // Accept only consecutive stationary samples.
+                const stationary =
+                  gyroMagnitude < 0.05 &&
+                  accelMagnitude > 8.5 &&
+                  accelMagnitude < 11.0 &&
+                  accelChange < 0.35;
+
+                if (stationary) {
+                  calibrationSamples++;
+                  calibrationSumX += rawGyro.x;
+                  calibrationSumY += rawGyro.y;
+                  calibrationSumZ += rawGyro.z;
+
+                  if (calibrationSamples >= calibrationTargetSamples) {
+                    gyroBias = {
+                      x: calibrationSumX / calibrationSamples,
+                      y: calibrationSumY / calibrationSamples,
+                      z: calibrationSumZ / calibrationSamples,
+                    };
+
+                    onLog?.(
+                      "node-sdl gyro calibration complete: " +
+                      JSON.stringify({
+                        samples: calibrationSamples,
+                        bias: gyroBias,
+                      })
+                    );
+                  }
+                } else {
+                  calibrationSamples = 0;
+                  calibrationSumX = 0;
+                  calibrationSumY = 0;
+                  calibrationSumZ = 0;
+                }
+              }
+
+              previousRawAccel = rawAccel;
+
+              // Preserve all real motion, including gentle
+              // rotations and sudden impacts.
+              const correctedGyro = gyroBias
+                ? {
+                    x: rawGyro.x - gyroBias.x,
+                    y: rawGyro.y - gyroBias.y,
+                    z: rawGyro.z - gyroBias.z,
+                  }
+                : rawGyro;
+
+              state.gyroX = !tapGateEnabled || tapActive
+                ? correctedGyro.x : 0;
+              state.gyroY = !tapGateEnabled || tapActive
+                ? correctedGyro.y : 0;
+              state.gyroZ = !tapGateEnabled || tapActive
+                ? correctedGyro.z : 0;
+
+              const effectiveAccel =
+                !tapGateEnabled || tapActive
+                  ? rawAccel
+                  : baselineAccel;
+
+              // V6 diagnostic: compare SDL m/s^2 with g units.
+              // Disabled by default until the native contract is verified.
+              const accelInG =
+                process.env.PEASYO_DS4_ACCEL_G !== "0";
+              const accelScale = accelInG ? 1 / 9.80665 : 1;
+
+              state.accelX = effectiveAccel.x * accelScale;
+              state.accelY = effectiveAccel.y * accelScale;
+              state.accelZ = effectiveAccel.z * accelScale;
+
+              // Identity quaternion until orientation fusion is added.
+              state.orientX = 0;
+              state.orientY = 0;
+              state.orientZ = 0;
+              state.orientW = 1;
+
+              latestMotionState = cloneState(state);
+
+              if (seat === 1) {
+                if (deviceId === lockedPlayerTwoId) second?.update(state);
+              } else emitActiveDeviceState();
+            }
+
+            const now = Date.now();
+            if (now - lastLog >= 1000) {
+              lastLog = now;
+              onLog?.(
+                `node-sdl motion ${deviceId}: ` +
+                JSON.stringify({ gyro: g, accel: a })
+              );
+            }
+          } catch (error) {
+            onLog?.(`node-sdl motion error: ${String(error)}`);
+            stopMotionCapture();
+            const state = deviceStates.get(deviceId);
+            if (state) {
+              Object.assign(state, { gyroX: 0, gyroY: 0, gyroZ: 0,
+                accelX: 0, accelY: 1, accelZ: 0, orientX: 0, orientY: 0, orientZ: 0, orientW: 1 });
+              if (seat === 1 && deviceId === lockedPlayerTwoId) second?.update(state);
+              else if (seat === 0) emitActiveDeviceState();
+            }
+          }
+        }, 33);
+
+        onLog?.(`node-sdl motion capture started: ${deviceId}`);
+      } catch (error) {
+        onLog?.(`node-sdl motion setup failed: ${String(error)}`);
+        stopMotionCapture();
+      }
+    };
+
+    return {
+      start: startMotionCapture, stop: stopMotionCapture,
+      get deviceId() { return motionDeviceId; },
+      get latest() { return latestMotionState; }
+    };
+  };
+  const primaryMotion = createMotionCapture(0);
+  const secondaryMotion = createMotionCapture(1);
+  const startSecondaryMotion = (id: string) => {
+    if (!second || id !== lockedPlayerTwoId || id === lockedPlayerOneId) return;
+    const state = deviceStates.get(id);
+    if (!state) return;
+    state.accelY = 1;
+    secondaryMotion.start(id, Number(id));
   };
 
   const controllerInstances = new Map<string, any>();
@@ -843,7 +873,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
 
   // COOP_PLAYER1_LOCK_V2
   // Opt-in diagnostic routing. Normal mode remains unchanged.
-  const coopLockEnabled = process.env.PEASYO_COOP_LOCK === "1";
+  const diagnosticLock = process.env.PEASYO_COOP_LOCK === "1";
+  let coopLockEnabled = diagnosticLock;
+  let second: ReturnType<typeof automaticPlayerTwo> | undefined;
   const coopPlayer1PathMatch =
     (process.env.PEASYO_COOP_P1_PATH_MATCH || "").trim().toLowerCase();
   let lockedPlayerOneId: string | null = null;
@@ -853,7 +885,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   const coopPlayer2PathMatch =
     (process.env.PEASYO_COOP_P2_PATH_MATCH || "")
       .trim().toLowerCase();
-  const coopPlayer2Enabled =
+  let coopPlayer2Enabled =
     coopLockEnabled && coopPlayer2PathMatch.length > 0;
   let lockedPlayerTwoId: string | null = null;
 
@@ -959,6 +991,10 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
   };
 
   const emitState = (sourceState: MutableControllerState) => {
+    if (second && lockedPlayerTwoId && deviceStates.get(lockedPlayerTwoId) === sourceState) {
+      second.update(sourceState);
+      return;
+    }
     if (coopLockEnabled && sourceState !== idleState) {
       if (!lockedPlayerOneId ||
           deviceStates.get(lockedPlayerOneId) !== sourceState) {
@@ -971,6 +1007,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     // DS4_MOTION_SHARED_SOURCE_V1
     // Motion belongs to the physical sensor, not the
     // currently active controller input interface.
+    const latestMotionState = primaryMotion.latest;
     if (latestMotionState) {
       nextState.gyroX = latestMotionState.gyroX;
       nextState.gyroY = latestMotionState.gyroY;
@@ -1081,7 +1118,8 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
 
   // DS4_MOTION_LIFECYCLE_V1
   const closeController = (deviceId: string) => {
-    if (motionDeviceId === deviceId) stopMotionCapture();
+    if (primaryMotion.deviceId === deviceId) primaryMotion.stop();
+    if (secondaryMotion.deviceId === deviceId) secondaryMotion.stop();
     const controller = controllerInstances.get(deviceId);
     const joystick = joystickInstances.get(deviceId);
     onLog?.(`node-sdl controller disconnected: ${deviceId}`);
@@ -1104,6 +1142,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     deviceStates.delete(deviceId);
     if (lockedPlayerTwoId === deviceId) {
       lockedPlayerTwoId = null;
+      second?.detach();
       onLog?.(`node-sdl coop P2 disconnected: ${deviceId}`);
     }
     if (lockedPlayerOneId === deviceId) {
@@ -1294,7 +1333,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
       // In co-op lock mode, wait until the selected P1
       // interface is identified before starting motion.
       if (!coopLockEnabled) {
-        startMotionCapture(deviceId, device?.id);
+        primaryMotion.start(deviceId, device?.id);
       }
 
       const joystick = openJoystick(deviceId);
@@ -1322,8 +1361,8 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         digitalButtonBindings
       );
       if (coopLockEnabled && !lockedPlayerOneId &&
-          String(device?.path || "").toLowerCase()
-            .includes(coopPlayer1PathMatch)) {
+          (second || String(device?.path || "").toLowerCase()
+            .includes(coopPlayer1PathMatch))) {
         lockedPlayerOneId = deviceId;
         activeDeviceId = deviceId;
 
@@ -1337,14 +1376,16 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         onLog?.(
           `node-sdl coop P1 motion source selected: ${deviceId}`
         );
-        startMotionCapture(deviceId, device?.id);
+        primaryMotion.start(deviceId, device?.id);
       }
 
       if (coopPlayer2Enabled && !lockedPlayerTwoId &&
           deviceId !== lockedPlayerOneId &&
-          String(device?.path || "").toLowerCase()
-            .includes(coopPlayer2PathMatch)) {
+          (second || String(device?.path || "").toLowerCase()
+            .includes(coopPlayer2PathMatch))) {
         lockedPlayerTwoId = deviceId;
+        startSecondaryMotion(deviceId);
+        second?.update(controllerState);
         onLog?.(
           `node-sdl coop P2 assigned: ${deviceId} ` +
           `(${String(device?.path || "unknown")})`
@@ -1453,6 +1494,9 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
       });
 
       controller.on("close", () => {
+        if (controllerInstances.get(deviceId) !== controller) return;
+        if (primaryMotion.deviceId === deviceId) primaryMotion.stop();
+        if (secondaryMotion.deviceId === deviceId) secondaryMotion.stop();
         controllerInstances.delete(deviceId);
         const joystick = joystickInstances.get(deviceId);
         if (joystick && !joystick.closed) {
@@ -1466,6 +1510,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
         deviceStates.delete(deviceId);
         if (lockedPlayerTwoId === deviceId) {
           lockedPlayerTwoId = null;
+          second?.detach();
           onLog?.(`node-sdl coop P2 disconnected: ${deviceId}`);
         }
         if (lockedPlayerOneId === deviceId) {
@@ -1723,6 +1768,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
           p2Normalizers,
           p2DigitalBindings
         );
+        second?.update(p2State);
       }
     }
 
@@ -1889,7 +1935,31 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     return true;
   };
 
+  // Called only by a connected, seat-capable session. Keep legacy input
+  // untouched on the stock addon. Never promote P2 when P1 goes away.
+  const attachCoopSeats = (port: unknown) => {
+    if (!started || second || !isSecondSeatPort(port)) return false;
+    second = automaticPlayerTwo(port, createIdleState(), error => onError?.(error));
+    coopLockEnabled = true;
+    coopPlayer2Enabled = true;
+    const ids = Array.from(controllerInstances.keys());
+    lockedPlayerOneId = ids[0] ?? null;
+    lockedPlayerTwoId = ids[1] ?? null;
+    activeDeviceId = lockedPlayerOneId;
+    if (primaryMotion.deviceId && primaryMotion.deviceId !== lockedPlayerOneId) primaryMotion.stop();
+    if (lockedPlayerTwoId) startSecondaryMotion(lockedPlayerTwoId);
+    if (lockedPlayerOneId && !primaryMotion.deviceId)
+      primaryMotion.start(lockedPlayerOneId, Number(lockedPlayerOneId));
+    hasLastEmittedState = false;
+    emitActiveDeviceState();
+    reconcileActiveDeviceStateFromSnapshot();
+    return true;
+  };
+
   const stop = () => {
+    secondaryMotion.stop();
+    second?.detach();
+    second = undefined;
     if (!started) {
       return;
     }
@@ -1898,7 +1968,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     sdl?.controller?.removeListener?.("deviceRemove", handleDeviceRemove);
     clearStartupRescanTimer();
     clearStateReconcileTimer();
-    stopMotionCapture();
+    primaryMotion.stop();
 
     for (const deviceId of Array.from(controllerInstances.keys())) {
       closeController(deviceId);
@@ -1912,6 +1982,8 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     activeDeviceId = null;
     lockedPlayerOneId = null;
     lockedPlayerTwoId = null;
+    coopLockEnabled = diagnosticLock;
+    coopPlayer2Enabled = diagnosticLock && coopPlayer2PathMatch.length > 0;
     sdl = null;
     started = false;
 
@@ -1974,6 +2046,7 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     start,
     stop,
     rumble,
+    attachCoopSeats,
   };
 };
 
