@@ -5,6 +5,7 @@ import type { ControllerStateSnapshot } from "./gamepadDriver";
 import { toNativeCoopState, type NativeControllerState } from "./coopStateBridge";
 
 type Callbacks = {
+  onSeatRumble?(seat:0|1,left:number,right:number):void;
   onEvent(event: {name: "connected" | "quit"}): void;
   onVideoSample(sample: {data: Buffer; framesLost: number}): void;
   onAudioHeader(header: {channels: number; bits: number; rate: number; frameSize: number}): void;
@@ -61,7 +62,7 @@ export function readFrames(deliver: (tag:string,payload:Buffer)=>void) {
         const size=header.readUInt32LE(1);
         const tag=String.fromCharCode(header[0]);
         const ok="CGQ".includes(tag)?size===0:"JRL".includes(tag)?size===4:
-          tag==="H"?size===16:tag==="A"?size>0 && size<=65536:
+          tag==="M"?size===7:tag==="H"?size===16:tag==="A"?size>0 && size<=65536:
           tag==="V" && size>0 && size<=9*1024*1024;
         if(!ok) throw new Error("Invalid native frame");
         payload=Buffer.alloc(size);
@@ -139,6 +140,13 @@ export class NativeCoopSession {
       if(this.lastP1) this.write(command("I",0,this.lastP1));
       this.callbacks.onEvent({name:"connected"});
     } else if(tag==="Q") this.finish(true);
+    else if(tag==="M") {
+      const seat=b[4], token=b.readUInt32LE(0);
+      if(!this.connected || (seat!==0 && seat!==1)) return;
+      if(seat===0 ? token!==0 : !this.pending?.joined || token!==this.pending.token) return;
+      try { this.callbacks.onSeatRumble?.(seat,b[5],b[6]); }
+      catch { /* Optional motor output must never interrupt a stream. */ }
+    }
     else if(tag==="G") ++this.gaps;
     else if(tag==="V") {
       this.callbacks.onVideoSample({data:b,framesLost:this.gaps});

@@ -2,6 +2,8 @@
 
 #include "libchiaking/detail/media/media_sink.hpp"
 
+#include "libchiaking/detail/controllers/controller_feedback.hpp"
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -150,10 +152,20 @@ class MediaBridge final : public libchiaking::media::MediaSink {
   }
 
   void on_feedback(
-      const libchiaking::controllers::ControllerFeedback&)
+      const libchiaking::controllers::ControllerFeedback& feedback)
       override {
-    // Feedback transport is a separate integration milestone.
     ++feedback_received_;
+    const auto seat = feedback.seat.index();
+    if (seat >= motors_.size()) return;
+    if (const auto* r = feedback.get<libchiaking::controllers::Rumble>()) {
+      // Motor levels are state. Keep the latest per player independently
+      // of video/audio locks. Bit 16 distinguishes an explicit stop from idle.
+      motors_[seat].store(0x10000U | (unsigned(r->left) << 8) | r->right);
+    }
+  }
+
+  unsigned take_rumble(unsigned seat) noexcept {
+    return seat < motors_.size() ? motors_[seat].exchange(0) : 0U;
   }
 
   auto decoder_name() const -> std::string_view override {
@@ -240,6 +252,7 @@ class MediaBridge final : public libchiaking::media::MediaSink {
   const std::size_t max_packets_;
   const std::size_t max_bytes_;
 
+  std::array<std::atomic<unsigned>, 2> motors_{};
   std::mutex mutex_;
   std::deque<MediaPacket> packets_;
   std::size_t queued_bytes_{};

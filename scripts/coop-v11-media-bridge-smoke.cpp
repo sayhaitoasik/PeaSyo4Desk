@@ -13,6 +13,18 @@ static void require(bool ok, const char* message) {
 
 int main() {
   MediaBridge bridge(4, 1024);
+  controllers::ControllerFeedback feedback{};
+  feedback.fact = controllers::Rumble{255, 17};
+  bridge.on_feedback(feedback);
+  feedback.seat = *controllers::SeatNumber::create(1);
+  feedback.fact = controllers::Rumble{0, 0};
+  bridge.on_feedback(feedback);
+  feedback.seat = *controllers::SeatNumber::create(2);
+  feedback.fact = controllers::Rumble{22, 33};
+  bridge.on_feedback(feedback);
+  require(bridge.take_rumble(0)==0x1ff11U && bridge.take_rumble(1)==0x10000U &&
+          !bridge.take_rumble(0) && !bridge.take_rumble(2), "seat rumble mismatch");
+  std::cout << "V16_MOTOR_BRIDGE_PASS\n";
 
   media::StreamDescription description{};
   description.picture = media::GrantedPicture{};

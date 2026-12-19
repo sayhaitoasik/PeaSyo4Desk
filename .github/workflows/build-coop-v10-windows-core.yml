@@ -1,4 +1,4 @@
-name: PeaSyo4Desk V15.5 - Windows Portable Co-op
+name: PeaSyo4Desk V16.3 - Windows Portable Co-op
 
 on:
   workflow_dispatch:
@@ -958,7 +958,7 @@ jobs:
       - name: Upload complete portable application
         uses: actions/upload-artifact@v4
         with:
-          name: PeaSyo4Desk-V15.5-Windows-x64-Coop
+          name: PeaSyo4Desk-V16.3-Windows-x64-Coop
           path: dist/win-unpacked/
           if-no-files-found: error
           retention-days: 14

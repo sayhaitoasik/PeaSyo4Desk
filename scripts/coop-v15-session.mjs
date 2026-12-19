@@ -43,8 +43,10 @@ record.write("P4R1");
 assert.ok(process.argv[2],"Supply compiled local fixture");
 const exe=resolve(process.argv[2]);
 let seen=[],errors=[],video=[],audio=[],headers=[];
+const pulses=[];
 const session=new NativeCoopSession(exe,"192.0.2.10",profile,record,{
   onEvent:e=>seen.push(e.name),
+  onSeatRumble:(...args)=>pulses.push(args),
   onVideoSample:v=>video.push([v.framesLost,...v.data]),
   onAudioHeader:h=>headers.push(h),
   onAudioFrame:a=>audio.push(...a.data)
@@ -72,7 +74,12 @@ try {
   console.log("SYNTHETIC_MEDIA_CALLBACKS=PASS");
   for(let round=0;round<2;round++){
     player.update(idle);
-    await waitFor(()=>session.pending?.joined);
+    await waitFor(()=>session.pending?.joined && pulses.length>=round+2);
+    assert.deepEqual(pulses[0],[0,255,17]);
+    assert.deepEqual(pulses[round+1],[1,0,round+1]);
+    session.receive("M",Buffer.from([round,0,0,0,1,255,255]));
+    session.receive("M",Buffer.from([0,0,0,0,2,255,255]));
+    assert.equal(pulses.length,round+2,"stale or invalid rumble");
     player.update({...idle,buttons:0x1ffff,leftX:32767,leftY:-2345,rightX:4567,rightY:-32768,
       l2State:77,r2State:203,gyroX:-1.5,gyroY:2,gyroZ:-3.25,
       accelX:0.25,accelY:-0.75,accelZ:0.5});
@@ -83,6 +90,7 @@ try {
   assert.deepEqual(await done,[0,null]);
   assert.deepEqual(seen,["connected"]);
   assert.equal(session.initial.every(v=>v===0),true);
+  console.log("RUMBLE_PIPE_AND_STALE_TOKEN=PASS");
   console.log("P1_P2_NATIVE_PIPE_ROUNDTRIP=PASS");
   console.log("P2_BUTTONS_TRIGGERS_AXES_AND_MOTION=PASS");
   console.log("TWO_JOIN_REMOVE_ROUNDS=PASS");

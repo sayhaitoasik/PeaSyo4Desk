@@ -33,7 +33,7 @@ function desktop(compare) {
 function bundle() {
   const files=fs.readdirSync("app",{recursive:true}).filter(x=>x.endsWith(".js"));
   file("app/background.js");
-  const required=new Set(["COOP_BACKEND=NATIVE_PS4","PeaSyoCoopHost.exe","--app-session","coop-v15"]);
+  const required=new Set(["onSeatRumble","COOP_BACKEND=NATIVE_PS4","PeaSyoCoopHost.exe","--app-session","coop-v15"]);
   for(const name of files){
     const data=fs.readFileSync(path.join("app",name));
     for(const marker of required) if(data.includes(marker)) required.delete(marker);
@@ -59,7 +59,7 @@ function assemble() {
   });
   assert.equal(run.status,0,"Packaged host self-test failed");
   const lines=run.stdout.split(/\r?\n/);
-  for(const marker of ["V15_APP_HOST_SELF_TEST_PASS","V11_MEDIA_STATS_SELF_TEST_PASS",
+  for(const marker of ["V16_RUMBLE_HOST_PASS","V15_APP_HOST_SELF_TEST_PASS","V11_MEDIA_STATS_SELF_TEST_PASS",
     "LIVE_CONNECTION=NOT_ATTEMPTED","POWER_COMMANDS=NONE"]) assert(lines.includes(marker),marker);
   console.log("V15_PACKAGED_HOST_PASS");
   console.log("V15_PORTABLE_READY");

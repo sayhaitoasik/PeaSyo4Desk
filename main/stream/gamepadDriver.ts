@@ -1992,8 +1992,10 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     onStateChange(cloneState(idleState));
   };
 
-  const rumble = (data: NodeGamepadDriverRumbleRequest) => {
-    const entry = getActiveControllerEntry();
+  const rumble = (data: NodeGamepadDriverRumbleRequest, seat?: 0 | 1) => {
+    const id = seat === 0 ? lockedPlayerOneId : lockedPlayerTwoId;
+    const entry = seat === undefined ? getActiveControllerEntry()
+      : second && id ? {deviceId:id, controller:controllerInstances.get(id)} : null;
     if (!entry) {
       return {
         ok: false,
@@ -2042,9 +2044,23 @@ export const createNodeGamepadDriver = (options: NodeGamepadDriverOptions) => {
     };
   };
 
+  // Direct SDL output preserves seat identity instead of using the active
+  // controller for both players. Match PeaSyo's native intensity levels.
+  const seatRumble = (seat: 0 | 1, left: number, right: number,
+      settings?: {rumble?:boolean; rumble_intensity?:unknown} | null) => {
+    if (!started || !second || (seat !== 0 && seat !== 1) || settings?.rumble === false) return;
+    const level = Math.round(Number(settings?.rumble_intensity));
+    const gain = level >= 1 && level <= 5 ? [0,0.35,0.6,1,1.2,1.4][level] : 1;
+    const high = clampUnit(left * gain / 255);
+    const low = clampUnit(right * gain / 255);
+    // Bound a lost stop message. Explicit zero commands stop immediately.
+    return rumble({low, high, durationMs: low || high ? 180 : 0}, seat);
+  };
+
   return {
     start,
     stop,
+    seatRumble,
     rumble,
     attachCoopSeats,
   };

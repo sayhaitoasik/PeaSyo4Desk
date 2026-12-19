@@ -23,6 +23,12 @@ template<std::size_t N> std::vector<std::byte> bytes(const char (&buf)[N]) {
 }
 struct Bridge {
   bool sent{};
+  unsigned joined{}, delivered{}, first{};
+  unsigned take_rumble(unsigned seat) {
+    if(!seat && !first++) return 0x1ff11U;
+    if(seat && joined!=delivered){ delivered=joined; return 0x10000U|joined; }
+    return 0;
+  }
   std::vector<Packet> drain(){
     if(sent) return {};
     sent=true;
@@ -53,11 +59,12 @@ struct Bridge {
 };
 struct Owner {
   enum class SessionState {playing,leaving,ended};
+  Bridge* media{};
   unsigned joins{},removals{};
   bool up{},one{};
   unsigned verified{};
   SessionState phase(){return SessionState::playing;}
-  bool request_p2(){if(up) return false;up=true;++joins;return true;}
+  bool request_p2(){if(up) return false;up=true;++joins;if(media)media->joined=joins;return true;}
   bool remove_p2(){if(!up)return false;up=false;++removals;return true;}
   bool p2_joined(){return up;}
   unsigned joined_events(){return joins;}
@@ -108,5 +115,6 @@ int main(int argc,char** argv){
   if(seen!=3 || rejected.resets!=1 || rejected.joins!=2) return 24;
   Owner owner;
   Bridge bridge;
+  owner.media=&bridge;
   return coop15::run<State>(owner,bridge);
 }

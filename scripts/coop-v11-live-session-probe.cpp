@@ -527,6 +527,13 @@ int main(int argc, char** argv) {
       coop15::put(sample.data()+40, 0xbf400000U);
       const auto decoded=coop15::decode<NativeState>(sample);
       if(decoded.buttons!=0x1234U || decoded.r2!=203 || decoded.accel_y!=-0.75f) return 1;
+      MediaBridge motor_test;
+      libchiaking::controllers::ControllerFeedback effect{};
+      effect.seat=*libchiaking::controllers::SeatNumber::create(1);
+      effect.fact=libchiaking::controllers::Rumble{128, 42};
+      motor_test.on_feedback(effect);
+      if(motor_test.take_rumble(0) || motor_test.take_rumble(1)!=0x1802aU) return 1;
+      std::cout << "V16_RUMBLE_HOST_PASS\n";
       std::cout << "V15_APP_HOST_SELF_TEST_PASS\n";
       std::cout << "V14_HOST_SELF_TEST_PASS\n";
       std::cout << "V11_MEDIA_STATS_SELF_TEST_PASS\n";

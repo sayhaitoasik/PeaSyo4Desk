@@ -136,6 +136,8 @@ type StreamSessionSettings = {
   remote_fps?: number;
   gamepad_kernel?: unknown;
   native_gamepad_maping?: unknown;
+  rumble?: boolean;
+  rumble_intensity?: unknown;
   keyboard?: unknown;
   log_verbose?: unknown;
 };
@@ -3890,7 +3892,12 @@ const createSession = async (sessionOptions: any, args: StartStreamSessionArgs) 
     },
   };
   streamSession = (await createCoopSession(sessionOptions, args.consoleInfo,
-    !!args.autoRemote, controllerKernel, streamVideoConfig?.inputFormat, callbacks, log))
+    !!args.autoRemote, controllerKernel, streamVideoConfig?.inputFormat, {
+      ...callbacks,
+      onSeatRumble: (seat, left, right) => {
+        nodeGamepadDriver?.seatRumble(seat, left, right, args.settings);
+      },
+    }, log))
     ?? new (peasyo as any).Session(sessionOptions, callbacks);
 };
 

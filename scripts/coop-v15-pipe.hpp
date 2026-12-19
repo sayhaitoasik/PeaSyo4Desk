@@ -82,6 +82,18 @@ int run(Owner& owner, Bridge& media) {
     if(!connected && phase==Phase::playing) {connected=true;frame('C');}
     if(!connected && std::chrono::steady_clock::now()>=timeout) break;
     seats.poll(owner,event);
+    // Drain before accepting a new join. A queued P2 frame must carry the
+    // old join token or be discarded while the seat is vacant.
+    for(unsigned seat=0;seat<2;++seat) {
+      const auto v=media.take_rumble(seat);
+      if(!v || !connected || (seat && !seats.joined)) continue;
+      std::array<unsigned char,7> motors{};
+      put(motors.data(),seat ? seats.token : 0U);
+      motors[4]=static_cast<unsigned char>(seat);
+      motors[5]=static_cast<unsigned char>((v>>8)&255U);
+      motors[6]=static_cast<unsigned char>(v&255U);
+      frame('M',motors);
+    }
     for(int i=0;i<32 && available();++i) {
       Command c{};read_all(c.data(),64);
       if(c[0]=='Q') {stopped=true;break;}

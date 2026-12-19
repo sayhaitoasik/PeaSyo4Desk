@@ -5,9 +5,11 @@ import {EventEmitter} from "node:events";
 for(const k of Object.keys(process.env))
   if(/^PEASYO_(COOP|DS4)_/.test(k)) delete process.env[k];
 const bus=Object.assign(new EventEmitter(),{devices:[]});
+const pulses=[];
 const pads=new Map(), samples=new Map(), sensors=new Set(), timers=new Map();
 bus.openDevice=({id})=>{
   const pad=Object.assign(new EventEmitter(),{axes:{},buttons:{},
+    hasRumble:true,rumble(low,high,ms){pulses.push([id,low,high,ms]);},
     close(){this.closed=true;this.emit("close");}});
   pads.set(id,pad);
   return pad;
@@ -73,8 +75,16 @@ try {
   assert.equal(two.at(-1).buttons&1,1);assert.equal(two.at(-1).right_x,32767);
   near(two.at(-1).gyro_x,-2);assert.equal(one.length,count);
   console.log("INDEPENDENT_CALIBRATION_AND_MOTION=PASS");
+  driver.seatRumble(0,255,0);
+  driver.seatRumble(1,0,255,{rumble_intensity:2});
+  driver.seatRumble(0,0,0);
+  driver.seatRumble(1,255,255,{rumble:false});
+  assert.deepEqual(pulses,[[0,0,1,180],[7,0.6,0,180],[0,0,0,0]]);
+  console.log("SDL_RUMBLE_SEAT_INTENSITY_AND_STOP=PASS");
   const stale=[...timers].filter(([,ms])=>ms===33).at(-1)[0];
   remove(7);assert.equal(sensors.size,2);
+  driver.seatRumble(1,255,255);
+  assert.equal(pulses.length,3,"absent P2 rumble leaked to P1");
   assert.equal(two.at(-1).gyro_x,0);assert.equal(two.at(-1).buttons,0);
   add(7);sample(7,3,0);
   const before=two.length;
